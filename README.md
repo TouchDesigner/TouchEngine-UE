@@ -5,6 +5,8 @@
 * **Current Unreal Engine version:** `5.7.x`
 * **Current TouchEngine version:** `2025.31760+`
 * **Current Plugin version:** `1.7.0`
+* **Supported platform:** Windows (Win64)
+* **Supported RHI:** DirectX 12 only. Vulkan support has been dropped, and DirectX 11 is not supported.
 
 TouchEngine allows the use of TouchDesigner components in Unreal Engine. The plugin currently supports most Custom Parameters, CHOP inputs/outputs, TOP inputs/outputs and DAT inputs/outputs.
 
