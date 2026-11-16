@@ -26,11 +26,11 @@ You need to add the tox files folder to the "Additional Non-Asset Directories" t
 
 ⚠️⚠️⚠️ **Pure BP projects** (projects that don't have any C++ classes, or non packaged plugins) require users to manually add the key `"EnabledByDefault": false` to the `Project Folder/Plugins/TouchEngine/TouchEngine.uplugin` file when packaging a project. Otherwise, you might get a message stating that a module related to TouchEngine is missing. This is an issue on Unreal packaging end and not something that we can solve at the moment.
 
-Before packaging, review the Windows targeted RHIs / shader formats settings and disable the ones you do not need:
+The plugin only supports DirectX 12. Before packaging, review the Windows targeted RHIs / shader formats settings and disable the unsupported ones:
 - Uncheck DX11
 - Uncheck Vulkan SM5
 - Uncheck Vulkan SM6
 
-This reduces unnecessary shader compilation during packaging when those backends are not needed.
+This also avoids unnecessary shader compilation during packaging.
 
 ![Vulkan Shader format settings.](assets/FAQ/TouchEngineVulkanRHI_could_not_be_found_settings.png?raw=true "Vulkan Shader format settings.")
