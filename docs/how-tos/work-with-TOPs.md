@@ -1,29 +1,35 @@
 # How to work with TOPs
 
-You can work with TOPs in a similar fashion that you are already working with textures across Unreal.
+TOPs are exchanged with Unreal as textures. You use them like any other texture in Unreal.
 
-Sync modes can have an impact on how you work with TOPs. You might want to use the following method exposed in your TouchEngine Actor blueprints.
+## Send a texture to TouchEngine (TOP inputs)
 
-- Keep Frame Texture: Keeps the frame texture retrieved from Get TouchEngine Output. When retrieving a TOP, Get TouchEngine Output returns a temporary texture that will go back into a texture pool after another value has been retrieved from TouchEngine, for performance. If the texture needs to be kept alive for longer, this function needs to be called to ensure the frame texture is removed from the pool and will not be overriden.
+- Use **Set TouchEngine Input** with a texture or a render target, or pick a texture in the Details panel.
+- The texture is copied when **Set TouchEngine Input** runs. To stream a texture that changes, such as a render target, call **Set TouchEngine Input** on every frame you want it sent. See [Sync Modes](../sync-modes.md#frames-and-frame-ids).
+- Not every texture format can be shared with TouchEngine. The Details panel's texture picker hides unsupported formats for textures that are already loaded. If you pick a texture whose format isn't supported, an error is logged in the Output Log when it is sent.
 
-Additionaly, when changing an attribute of the texture sampler type, such as the filtering mode, you might want to use the following method exposed in your TouchEngine Actor blueprints.
+## Get a texture from TouchEngine (TOP outputs)
 
-- Refresh Texture Sampler: Force the recreation of the internal Texture Samplers based on the current value of the Texture Filter, AddressX, AddressY, AddressZ, and MipBias. This can be called on any type of textures (even the ones not created by TouchEngine), but it might not work on all types if they have specific implementations. Returns true if the operation was successful (the Texture and its resource were valid)
+**Get TouchEngine Output** returns a texture. For performance, this is a temporary texture that goes back into a pool once a newer value has been received from TouchEngine. The pool size is the **Imported Texture Pool Size** setting.
+
+- **Keep Frame Texture**: takes a texture out of the pool so that it is not overwritten. Call it if you need to keep a frame longer than until the next output, and use its **Texture** output pin.
+- **Refresh Texture Sampler**: recreates the texture's sampler after you change its Filter, Address X, Address Y, Address Z or Mip Bias settings. It works on any texture, including ones not created by TouchEngine, but might not work with texture types that have their own implementation. Returns true if the texture and its resource were valid.
+
+The cook mode affects when outputs are updated. See [Sync Modes](../sync-modes.md).
 
 ## Texture format, sampler, materials
 
-When working with TOPs, or with textures in general between UE and TouchEngine, it is important to set texture formats, Material and Samplers according to the type of content being used, rendered / displayed and passed in / out of Unreal / TouchEngine.
+Set texture formats, samplers and materials according to the content: what is displayed, and what is passed in and out of TouchEngine.
 
-As a general rule of thumb, textures that are not meant to carry data (i.e. textures that are meant to be displayed), and textures that are not meant to be used with high precision, should be set to Color / sRGB.
+As a rule of thumb, textures meant to be displayed, and textures that don't need high precision, should use **Color** / sRGB. Textures that carry data, such as positions, should use linear formats and samplers.
 
-> **⚠️ Important Note** - By default, TouchDesigner TOPs are not sRGB. More details here: https://docs.derivative.ca/SRGB
+> ⚠️ **TouchDesigner TOPs are not sRGB by default.** See [sRGB in TouchDesigner](https://docs.derivative.ca/SRGB).
 >
-> That being said, you can assume that any 8bit texture you send out of TouchEngine to Unreal is sRGB.
-> Because Unreal will apply a gamma correction to any texture received, what you might see on screen might not be what you see on screen in TouchDesigner.
-> Therefore, you will have to convert back this texture to linear space using `LinearTosRGB`.
+> Unreal applies a gamma correction to the textures it receives. An 8-bit texture coming out of TouchEngine is treated as sRGB, so what you see in Unreal can differ from what you see in TouchDesigner.
 
-How do you work with this mix of texture formats and Unreal sampler settings ?
+To get matching results, either:
 
-You can either make sure to select sRGB when appropriate at the TOP level, in your .tox, or in Unreal, make sure to select the appropriate sampler as well as convert from / to linear when necessary in your materials using `sRGBToLinear` or `LinearTosRGB`.
+- choose sRGB where appropriate at the TOP level, in your `.tox`; or
+- in Unreal, choose the matching sampler type in your materials, and convert between color spaces where needed with `sRGBToLinear` or `LinearTosRGB`.
 
-If you want to get a better idea of how to work around those issues, look at the Materials used in our Sample project, for all the samples displaying content from TOPs.
+The materials in the [samples project](https://github.com/TouchDesigner/TouchEngine-UE-Samples/) show both approaches for each sample that displays a TOP.

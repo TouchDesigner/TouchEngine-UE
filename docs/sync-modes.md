@@ -1,43 +1,72 @@
 # Sync Modes
-A `FrameID` is used to uniquely identify a set of inputs and their matching outputs. Inputs and Parameters have their `FrameID` automatically set at the time the node `Set TouchEngine Input/Parameter` is called. To be able to match a set of inputs with their outputs, users should use the `Frame Data` for `On Start Frame` events and `On End Frame` events. 
 
-For a given cook, we only send the inputs for which the node `Set TouchEngine Input/Parameter` was called.
+## Frames and Frame IDs
 
-> ⚠️ For input Textures, you need to explicitly call Set TouchEngine Input for every frame where you want the texture copied. When you call the node, the texture will end up being copied and sent to TE and as we are not sending the inputs every frame, we need to call the node again to start copying the next frame. The moment Set TouchEngine Input is the moment the texture is copied.
+Each round trip, in which the component sends inputs to TouchEngine and receives the outputs, is a *frame* (also called a *cook*). Each frame gets a `Frame ID` that identifies its inputs and the outputs they produced.
 
-## Cook Modes: Independent, Synchronized and Delayed Synchronized
-The main difference between these modes relates to the time mode of TouchEngine, and if we want to stall Unreal Engine until we receive the outputs.
+- **On Start Frame** gives you the Frame ID of the inputs being sent.
+- **On End Frame** gives you the same Frame ID together with the outputs. Use it to match outputs with the inputs that produced them.
 
-In Independent mode, TouchEngine continues running in the background whereas in Synchronized and Delayed Synchronized modes, TouchEngine follows the time used in Unreal Engine to keep it synchronized with our component.
+Inputs and parameters get the next Frame ID when you call **Set TouchEngine Input** or **Set TouchEngine Parameter**. A cook only sends the values that were set since the previous cook.
 
-In Synchronized mode only, we stall Unreal Engine to wait for the cook from TouchEngine to be done.
+> ⚠️ **Texture inputs are copied when Set TouchEngine Input runs.** To stream a texture to TouchEngine, call **Set TouchEngine Input** on every frame where you want it sent. If you call it once, TouchEngine receives that one copy only.
+
+## Cook modes
+
+The cook modes differ in two ways: whether TouchEngine's time follows Unreal's, and whether Unreal waits for the outputs.
+
+| | Independent (default) | Delayed Synchronized | Synchronized |
+|---|---|---|---|
+| TouchEngine's time | Runs on its own | Follows Unreal's | Follows Unreal's |
+| Unreal waits for the outputs | No | No | Yes |
+| Outputs arrive | When the cook is ready, usually on a later tick | When the cook is ready, usually on a later tick | Before the tick ends |
+| Uses the input buffer | Yes | Yes | No |
 
 ### Independent
-Starts the cook and gets the outputs when the cook is ready. TouchEngine runs in the background. This is the default mode.
+
+Starts the cook and gets the outputs when the cook is ready. TouchEngine runs in the background, on its own time. This is the default mode.
 
 ### Delayed Synchronized
-Starts the cook and gets the outputs when the cook is ready. TouchEngine’s internal time is linked to Unreal’s.
+
+Starts the cook and gets the outputs when the cook is ready. TouchEngine's internal time follows Unreal's.
 
 ### Synchronized
- Starts the cook and waits for the outputs before the frame completes. TouchEngine’s internal time is linked to Unreal’s.
 
-In Synchronized mode, it is guaranteed that the whole Frame processing will happen within the same UE Tick, which might lead to a drop in UE frame rate if the Cook takes too much time, as we are forcing UE to wait. This also means that in Synchronized mode, a call to `On Start Frame` will always be directly followed by a call to `On End Frame`, before the next frame starts. In other cook modes, there might be multiple calls to `On Start Frame` before receiving a call to On End Frame
+Starts the cook and waits for the outputs before the frame completes. TouchEngine's internal time follows Unreal's.
 
-## Input buffer limit parameter
-In Independent and Delayed Synchronized modes, a Frame is sent on Tick, but only one is under process at a given time. The cooks will be enqueued until the current cook is done when the next Frame in the queue starts processing. There is a limit to the size of this queue defined by the Input Buffer Limit parameter. When the buffer is full, older cooks will be merged with the next cook so that some values are still being sent.  The On End Frame event will be raised with an error code Inputs Discarded. More details can be found in the documentation in the “Inputs” section.
+The whole frame is processed within the same Unreal tick, so an **On Start Frame** is always followed by its **On End Frame** before the next frame starts. Because Unreal waits for each cook, a slow cook lowers Unreal's frame rate.
 
-If we have the following input queue:
+In the other modes, there can be several **On Start Frame** events before the first **On End Frame** arrives.
 
-* Frame 20: Set Pulse input `i/pulse` to true, and set Int input `i/int` to 10
-* Frame 21: Set Float input `i/float` to 20.0
-* Frame 22: Set Pulse input `i/pulse` to true, and set Float input `i/float` to 15
+## Input buffer limit
 
-If Frame 20 gets dropped, its inputs will be given to the next set of inputs. So inputs for Frame 21 will look like this:
+In Independent and Delayed Synchronized modes, a frame is sent on every tick, but TouchEngine processes only one at a time. The other frames wait in a queue, and the next one starts when the current cook is done.
 
-* Frame 21: Set Pulse input `i/pulse` to true, set Int input `i/int` to 10, Set Float input `i/float` to 20.0
+The **Input Buffer Limit** setting (10 by default) sets the size of that queue. When it is full, the oldest waiting frame is dropped and its values are merged into the next frame, so that they are still sent. The dropped frame's **On End Frame** reports the result **Inputs Discarded**.
 
-If Frame 21 also gets dropped, its inputs will be given to the next set of inputs. So inputs for Frame 22 will look like this:
+For example, with this queue:
 
-* Frame 22: Set Pulse input `i/pulse` to true, set Int input `i/int` to 10, Set Float input `i/float` to 15.0
+* Frame 20: set the Pulse input `i/pulse` to true, and the Int input `i/int` to 10
+* Frame 21: set the Float input `i/float` to 20.0
+* Frame 22: set the Pulse input `i/pulse` to true, and the Float input `i/float` to 15.0
 
-Note that the value of `i/pulse` from frame 20 and the value of `i/float` from Frame 21 were discarded, as they were already being set by Frame 22. This also means that the Pulse input `i/pulse` will only be set once (the value set on Frame 20 ends up being discarded)
+If frame 20 is dropped, its values move to frame 21, which becomes:
+
+* Frame 21: set `i/pulse` to true, `i/int` to 10, and `i/float` to 20.0
+
+If frame 21 is then dropped too, its values move to frame 22, which becomes:
+
+* Frame 22: set `i/pulse` to true, `i/int` to 10, and `i/float` to 15.0
+
+The value of `i/pulse` from frame 20 and the value of `i/float` from frame 21 were discarded, because frame 22 sets them too. This also means that the pulse `i/pulse` is only sent once, not twice.
+
+## Timeouts
+
+Two settings in the component's advanced settings limit how long the component waits for TouchEngine:
+
+- **Tox Load Timeout** (30 s by default): if the `.tox` takes longer to load, the load is cancelled and reported as failed.
+- **Cook Timeout** (0.3 s by default): if a cook takes longer, it is cancelled, **On End Frame** reports **Touch Engine Cook Timeout**, and the component keeps running with the next frame. The time is counted from when the component starts processing the cook, so time spent waiting in the input buffer doesn't count.
+
+In Synchronized mode, Unreal waits for each cook, up to the Cook Timeout. Keep the timeout low in that mode, or the application can become unresponsive.
+
+If a heavy `.tox` regularly times out, raise the Cook Timeout, or use Independent or Delayed Synchronized mode.

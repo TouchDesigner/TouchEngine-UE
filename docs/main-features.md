@@ -1,114 +1,136 @@
-# Main features
+# Main Features
 
 ## Details Panel
-![assets/main-features/touchengine_component_panel.png?raw=true](assets/main-features/touchengine_component_panel.png?raw=true)
 
-The details panel is your go-to for the basic setup of the TouchEngine Component.
+![The TouchEngine Component in the Details panel](assets/main-features/touchengine_component_panel.png?raw=true)
 
-* Tox Asset: A property that can receive a ToxAsset, a .uasset pointing to a .tox file.
-* Reload Tox: Forces the .tox to reload in the TouchEngine instance. This is useful if you changed parameters, inputs... etc.
-* Allow running in editor: When Allow Running in Editor is toggled on, the TouchEngine is loaded with the .tox and can be used without the project running as packaged or in PIE mode. In blueprint, developers should make use of the TouchEngine Component Begin Play and End Play events. See [How To: Work In Editor 🔗](how-tos/work-in-editor.md).
-* Load on begin play: In PIE or packaged mode, the TouchEngine will start and load the .tox as soon as the play event is called.
-* Cook Mode: See [Sync Modes 🔗](sync-modes.md)
-* TE Frame Rate: The frame rate at which the TouchEngine subprocess should be running.
-* Input Buffer Limit: In Independent and Delayed Synchronized modes, this will enqueue cooks until it reach this limit and the buffer is full. When the buffer is full, older cooks will be merged with the next cook so that some values are still being sent. More details can be found in the documentation in the “Inputs” section.
-* Component Settings: This is the section where all the Unreal properties specific to the currently loaded .tox are dynamically created. They are sorted in subsections, Parameters, Inputs and Outputs. Parameters are accessed with the nodes Get / Set TouchEngine Parameters, while Inputs and Outputs are accessed using Set TouchEngine Input and Get TouchEngine Output nodes respectively.
-* Advanced
-    * Pause on End Frame can be used to pause the editor when a frame was processed. This is only useful for debugging and it is only supported in Editor mode.
-    * Exported / Imported Texture Pool Size properties were added for users to control the size of the texture pool used by TOP inputs and outputs in Unreal Engine. A texture pool is used to store temporary texture data while exchanging textures between the TouchEngine process and Unreal Engine. They are allocated and initialized once when the TouchEngine Component is first loaded.
-    * Tox Load Timeout: The number of seconds to wait for the .tox to load in the TouchEngine before aborting.
-    * Cook Timeout: The number of seconds to wait for a cook before cancelling it. If the cook is not done by that time, the component will raise a TouchEngineCookTimeout error and will continue running. Be cautious of not using too high values in Synchronized mode as we are stalling the GameThread, the application could become unusable.
+The Details panel is where you set up the TouchEngine Component.
+
+| Setting | Default | What it does |
+|---|---|---|
+| Tox Asset | | The Tox Asset to load, which points to a `.tox` file. See [Getting Started](getting-started.md#2-save-your-component-as-a-tox-and-import-it). |
+| Reload Tox | | Button. Reloads the `.tox`, for example after you saved a new version from TouchDesigner or changed its parameters, inputs or outputs. |
+| Allow Running in Editor | Off | Loads the `.tox` in the editor, without pressing Play. In Blueprints, use the component's own **Begin Play** and **End Play** events in this case. See [How to use the plugin in editor mode](how-tos/work-in-editor.md). |
+| Load On Begin Play | On | In Play In Editor and in packaged builds, starts TouchEngine and loads the `.tox` when play begins. Turn it off to load it yourself with **Start TouchEngine** or **Load Tox**. |
+| Cook Mode | Independent | How TouchEngine's time follows Unreal's, and whether Unreal waits for each cook. See [Sync Modes](sync-modes.md). |
+| TE Frame Rate | 60 | The frame rate at which the TouchEngine process runs. |
+| Input Buffer Limit | 10 | In Independent and Delayed Synchronized modes, how many cooks can wait while another one is being processed. See [Sync Modes](sync-modes.md#input-buffer-limit). |
+| Component Settings | | The parameters, inputs and outputs of the loaded `.tox`, created when it loads. Parameters are read and written with **Get / Set TouchEngine Parameter**. Inputs are written with **Set TouchEngine Input**, and outputs are read with **Get TouchEngine Output**. |
+
+**Advanced settings** (expand the section to see them):
+
+| Setting | Default | What it does |
+|---|---|---|
+| Pause On End Frame | Off | Pauses the editor each time a frame has been processed. For debugging only; it has no effect outside the editor. |
+| Exported Texture Pool Size | 20 | How many temporary textures are kept for TOP inputs (textures sent to TouchEngine). Only applies if changed before the `.tox` loads. |
+| Imported Texture Pool Size | 20 | How many textures are kept for TOP outputs (textures received from TouchEngine). Only applies if changed before the `.tox` loads. |
+| Tox Load Timeout | 30 s | How long to wait for the `.tox` to load before giving up. |
+| Cook Timeout | 0.3 s | How long a cook can take before it's cancelled. The component then reports a **Touch Engine Cook Timeout** result and keeps running. In Synchronized mode, Unreal waits for each cook, so a high value can make the application unresponsive. See [Sync Modes](sync-modes.md#timeouts). |
 
 ## Events
-![assets/main-features/touchengine_component_events.png?raw=true](assets/main-features/touchengine_component_events.png?raw=true)
 
-- On Tox Started Loading
-    - Called as soon as the TouchEngine starts loading the .tox file.
-- On Tox Loaded
-    - Called when the TouchEngine instance loads the .tox file. 
-- On Tox Reset
-    - Called when the TouchEngine instance is reset, and data is cleared.
-- On Tox Failed Load
-    - Called when the TouchEngine instance failed to load the .tox file.    
-    - Error Message: A reason describing why the tox failed to load.
-- On Tox Unloaded
-    - Called when the TouchEngine instance unloads the .tox file.
-    - It might be called multiple times and it is also called after On Tox Failed Load.
-- On Start Frame
-    - Called before sending the inputs to the TouchEngine.    
-    - Frame Data: 
-        * Frame Data Frame ID: The frame identifier, which is unique for this component, until it is restarted.
-- On End Frame
-    - Called after receiving the outputs from the TouchEngine.
-    - Is Successful: True when Result is Success and the frame wasn’t dropped (Frame Data Was Frame Dropped)
-    - Result: (Use a “switch” node)
-        - Success
-        - Inputs Discarded
-        - Internal TouchEngine Error
-        - Cancelled
-        - Bad Request
-        - Failed To Start Cook    
-    - Frame Data: 
-        - Frame ID: The frame identifier, which is unique for this component, until it is restarted.
-        - Tick Latency: The number of ticks it took since On Start Frame was last called.
-        - Latency: The number of milliseconds it took since On Start Frame was last called.
-        - Was Frame Dropped: When Unreal runs faster than the TouchEngine sub process, it can happen that the frame gets dropped, although the cook happened and be successful. In that case, the Output wouldn’t have updated.
-        - Frame Last Updated: The frame identifier of the last frame we received updated data from TouchEngine.
-        - Cook Start Time: The internal start time of this cook returned by TouchEngine.
-        - Cook End Time: The internal end time of this cook returned by TouchEngine.
-- Begin Play
-    - Begin Play for the Component.
-    - Different from the Blueprint Begin Play, as it also fires In Editor.
-    - When working in both Editor and PIE, this event should be preferred.
-- End Play
-    - End Play for the Component.
-    - Different from the Blueprint End Play, as it also fires In Editor.
-    - When working in both Editor and PIE, this event should be preferred.
-- On Component Activated
-    - Called when a Component has been activated, with parameter indicating if it was from a Reset.
-    - Component: The Component Actor Object
-    - Reset: Whether the Component Activated event triggered following a Reset.
-- On Component Deactivated
-    - Called when a Component has been deactivated.
-    - Component: The Component Actor Object
+![TouchEngine Component events](assets/main-features/touchengine_component_events.png?raw=true)
+
+To add an event to a Blueprint, select the TouchEngine Component in the **Components** panel, then click **+** next to the event in the Details panel.
+
+**Loading**
+
+- **On Tox Started Loading**: the `.tox` has started loading.
+- **On Tox Loaded**: the `.tox` has loaded successfully.
+- **On Tox Failed Load**: the `.tox` failed to load.
+  - **Error Message**: why it failed.
+- **On Tox Reset**: the TouchEngine instance was reset and its data cleared.
+- **On Tox Unloaded**: the `.tox` was unloaded. It can be called more than once, and it is also called after **On Tox Failed Load**.
+
+**Frames**
+
+- **On Start Frame**: called before the inputs are sent to TouchEngine.
+  - **Frame Data > Frame ID**: identifies this frame. It is unique for this component until the component restarts. Use it to match an **On End Frame** with its **On Start Frame**.
+- **On End Frame**: called after the outputs have been received from TouchEngine.
+  - **Is Successful**: true when **Result** is **Success** and the frame was not dropped.
+  - **Result** (use a **Switch** node on it):
+    - **Success**: the cook succeeded. Check **Was Frame Dropped** to know whether the outputs were updated.
+    - **Inputs Discarded**: the input buffer was full, so these inputs were merged into the next frame. See [Sync Modes](sync-modes.md#input-buffer-limit).
+    - **Internal TouchEngine Error**: TouchEngine failed to cook the frame.
+    - **Cancelled**: TouchEngine was shut down while the frame was cooking.
+    - **Bad Request**: the request was invalid, or the TouchEngine instance was not valid when the cook started.
+    - **Failed To Start Cook**: TouchEngine returned an error when the frame was started.
+    - **Touch Engine Cook Timeout**: TouchEngine didn't finish the cook within the **Cook Timeout**.
+  - **Frame Data**:
+    - **Frame ID**: the same ID as in the matching **On Start Frame**.
+    - **Tick Latency**: how many Unreal ticks passed since the matching **On Start Frame**.
+    - **Latency**: how many seconds passed since the matching **On Start Frame**.
+    - **Was Frame Dropped**: true when TouchEngine skipped these inputs, which can happen when Unreal runs faster than TouchEngine. The cook can still be successful, but the outputs were not updated.
+    - **Frame Last Updated**: the Frame ID of the last frame for which TouchEngine produced new outputs.
+    - **Cook Start Time** and **Cook End Time**: TouchEngine's internal start and end time for this cook.
+
+**Component**
+
+- **Begin Play** and **End Play**: the component's own versions of Begin Play and End Play. Unlike the Blueprint events, they also fire in the editor when **Allow Running in Editor** is turned on or off. Prefer them when the actor runs both in the editor and in Play mode.
+- **On Component Activated**: the component was activated.
+  - **Component**: the component.
+  - **Reset**: whether the activation follows a reset.
+- **On Component Deactivated**: the component was deactivated.
+  - **Component**: the component.
 
 ## Nodes
-![assets/main-features/touchengine_nodes01.png?raw=true](assets/main-features/touchengine_nodes01.png?raw=true)
-![assets/main-features/touchengine_nodes02.png?raw=true](assets/main-features/touchengine_nodes02.png?raw=true)
-![assets/main-features/touchengine_nodes02.png?raw=true](assets/main-features/touchengine_nodes03.png?raw=true)
-![assets/main-features/touchengine_nodes02.png?raw=true](assets/main-features/touchengine_nodes04.png?raw=true)
 
-### Interacting with component
-#### States
-- Start TouchEngine: Start and run the TouchEngine instance, will call ToxLoaded or ToxFailedLoad callbacks depending on the result.
-- Can Start: Should UI, players, or other means, be allowed to start the TouchEngine.
-- Is Running: Is the TouchEngine currently running.
-- Load Tox: Load or reload the currently loaded .tox file.
-- Stop TouchEngine: Stops and delete the TouchEngine instance.
-#### Properties
-- Get TouchEngine Input: Get the current object set for a TouchEngine Input.
-- Set TouchEngine Input: Set the object to be passed from Unreal to the TouchEngine, to a given Input. Must be of a valid format for CHOP, DAT or TOP. For TOPs, the textures are copied the moment they are assigned using Set TouchEngine Input.
-- Get TouchEngine Output: Get the object sent out of the TouchEngine and received by Unreal. Can be a CHOP Struct, a DAT Object, or a texture2D (TOP).
-- Set TouchEngine Parameter: Set the value to be passed to a TouchEngine parameter at the blueprint level. Note that a parameter changed through the details panel will be sent to the TouchEngine as well.
-- Get TouchEngine Parameter: Get the current value set for a TouchEngine Parameter.
-- Get TouchEngine Component: Returns the TouchEngine Component assigned to a TouchEngine Actor.
+![TouchEngine nodes](assets/main-features/touchengine_nodes01.png?raw=true)
+![TouchEngine nodes](assets/main-features/touchengine_nodes02.png?raw=true)
+![TouchEngine nodes](assets/main-features/touchengine_nodes03.png?raw=true)
+![TouchEngine nodes](assets/main-features/touchengine_nodes04.png?raw=true)
+
+### Controlling the component
+
+- **Start TouchEngine**: starts TouchEngine and loads the `.tox`. **On Tox Loaded** or **On Tox Failed Load** is called when it's done.
+- **Stop TouchEngine**: stops and deletes the TouchEngine instance.
+- **Load Tox**: loads or reloads the current `.tox`. Check **Force Reload Tox** to reload it even if it is already loaded.
+- **Can Start**: whether **Start TouchEngine** can be called now, that is, TouchEngine isn't already running or loading. Useful to enable or disable a start button.
+- **Is Running**: whether TouchEngine is running and ready to cook frames.
+
+### Reading and writing values
+
+- **Set TouchEngine Parameter**: sends a value to a parameter. Changes made in the Details panel are also sent to TouchEngine.
+- **Get TouchEngine Parameter**: returns the current value of a parameter.
+- **Set TouchEngine Input**: sends a value to an input. It must be a valid value for the input's type: CHOP, DAT or TOP. For TOPs, the texture is copied when the node runs.
+- **Get TouchEngine Input**: returns the value currently set for an input.
+- **Get TouchEngine Output**: returns the value of an output: a CHOP structure, a DAT object or a texture (TOP).
+- **Get TouchEngine Component**: returns the TouchEngine Component of a TouchEngine Actor.
+
+Pass these nodes the identifier shown when you hover over a name in the Details panel. Names that include the older `p/`, `i/` or `o/` prefix also work.
+
 ### CHOPs
-- Get Channel: Return a CHOP Channel Struct, based on a given Channel index.
-- Get Channel by Name: Return a CHOP Channel Struct, based on a given Channel name.
-- Get Num Channels: Return the number of CHOP Channels given a CHOP Struct. You can get to the same result using the length node after breaking a CHOP Struct and using the Channel array pin.
-- Get Num Samples: Return the number of Samples given a CHOP Struct. You can get to the same result using the length node after breaking a Channel CHOP Struct and using the Samples (values) array pin.
-- CHOP Clear: Remove all channels and samples on a given CHOP
-- Is CHOP Input Valid: Verify if the CHOP is valid. A CHOP is valid when all channels have the same number of samples. A CHOP with no channels or with only empty channels is considered valid. A CHOP retruned from Get TouchEngine Output is always valid.
+
+- **Get Channel**: returns a CHOP channel by index.
+- **Get Channel by Name**: returns a CHOP channel by name.
+- **Get Num Channels**: returns the number of channels in a CHOP. You get the same result by breaking the CHOP and using **Length** on its Channels array.
+- **Get Num Samples**: returns the number of samples in a CHOP. You get the same result by breaking a channel and using **Length** on its Values array.
+- **CHOP Clear**: removes all channels and samples from a CHOP.
+- **Is CHOP Input Valid**: checks that a CHOP is valid, meaning all its channels have the same number of samples. A CHOP with no channels, or with only empty channels, is valid. A CHOP returned by **Get TouchEngine Output** is always valid.
+
+See [How to work with CHOPs](how-tos/work-with-CHOPs.md).
+
 ### TOPs
-- Keep Frame Texture: Keeps the frame texture retrieved from Get TouchEngine Output. When retrieving a TOP, Get TouchEngine Output returns a temporary texture that will go back into a texture pool after another value has been retrieved from TouchEngine, for performance. If the texture needs to be kept alive for longer, this function needs to be called to ensure the frame texture is removed from the pool and will not be overriden.
-- Refresh Texture Sampler: Force the recreation of the internal Texture Samplers based on the current value of the Texture Filter, AddressX, AddressY, AddressZ, and MipBias. This can be called on any type of textures (even the ones not created by TouchEngine), but it might not work on all types if they have specific implementations. Returns true if the operation was successful (the Texture and its resource were valid)
+
+- **Keep Frame Texture**: keeps a texture returned by **Get TouchEngine Output**. For performance, TOP outputs use temporary textures that go back into a pool once a newer value has been received. Call this node to take the texture out of the pool so it is not overwritten. Use the **Texture** output pin, not the return value.
+- **Refresh Texture Sampler**: recreates the texture's sampler from its current Filter, Address X, Address Y, Address Z and Mip Bias settings. It works on any texture, including ones not created by TouchEngine, but might not work with texture types that have their own implementation. Returns true if the texture and its resource were valid.
+
+See [How to work with TOPs](how-tos/work-with-TOPs.md).
+
 ### DATs
-- Get Cell: returns FString of value at index row, col
-- Get Cell by Name: same as get cell, but uses the first cell of the row and column as their names
-- Get Row: returns a FString array of the row at index row
-- Get Row by Name: same as get row, but uses the first cell of the row as its name
-- Get Column: returns a FString array of the column at index col
-- Get Column by Name: same as get column, but uses the first cell of the column as its name
-### Debug
-- CHOP To Debug String: Helper function that converts a CHOP to a string. Useful for debugging. Shouldn't be used outside of the debugging context.
-- CHOP Channel To Debug String: Helper function that converts a CHOP to a string. Useful for debugging. Shouldn't be used outside of the debugging context.
+
+- **Get Cell**: returns the cell at the given column and row.
+- **Get Cell by Name**: like **Get Cell**, but finds the row and the column by the text in their first cell.
+- **Get Row**: returns a row, as an array of strings.
+- **Get Row by Name**: like **Get Row**, but finds the row by the text in its first cell.
+- **Get Column**: returns a column, as an array of strings.
+- **Get Column by Name**: like **Get Column**, but finds the column by the text in its first cell.
+
+See [How to work with DATs](how-tos/work-with-DATs.md).
+
+### Debugging
+
+- **CHOP To Debug String**: converts a CHOP to a string.
+- **CHOP Channel To Debug String**: converts a CHOP channel to a string.
+
+These are slow and meant for debugging only.

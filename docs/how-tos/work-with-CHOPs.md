@@ -1,76 +1,64 @@
 # How to work with CHOPs
 
-As of version 1.2.0, many new features and workflows are available around CHOPs. We recommend users visit our Sample project and have a look at the few CHOP related samples, which were all updated.
+In Unreal, a CHOP is a **TouchEngine CHOP** structure: an array of **CHOP Channels**, each with a name and an array of sample values. The [samples project](https://github.com/TouchDesigner/TouchEngine-UE-Samples/) has several commented CHOP samples that show the workflows below.
 
-## CHOPs in the details panel
+## CHOPs in the Details panel
 
-When CHOPs inputs or outputs are present in the .tox being loaded in the TouchEngine, you can select the TouchEngine Actor in the world outliner and look in the details panel.
+When the loaded `.tox` has CHOP inputs or outputs, select the TouchEngine Actor in the World Outliner and look at the **Component Settings** section of the Details panel. It shows each CHOP's name and its number of channels and samples.
 
-The details panel Component Settings section will display useful information for you to work with CHOPs such as their names, number of channels and samples being received… etc.
+![CHOP information in the Details panel](../assets/how-tos-CHOPs/chop_input_channels_data.png?raw=true)
 
-![../assets/how-tos-CHOPs/chop_input_channels_data.png?raw=true](../assets/how-tos-CHOPs/chop_input_channels_data.png?raw=true)
+## Send a CHOP to TouchEngine
 
-## Set channel names
+### Name channels
 
-You can set channel names by creating explicitly a CHOP Channel using the Make node.
+To name a channel, create it explicitly with a **Make TouchEngine CHOP Channel** node and fill in its **Name**.
 
-![../assets/how-tos-CHOPs/chops_channel_named.png?raw=true](../assets/how-tos-CHOPs/chops_channel_named.png?raw=true)
+![A named CHOP channel](../assets/how-tos-CHOPs/chops_channel_named.png?raw=true)
 
-Just pass a value in the Name property.
+Channels without a name follow TouchDesigner's default naming.
 
-If no name is specified, it will follow the TouchDesigner default naming convention.
+### Combine channels
 
-## Merge channels together
+Build each channel, put the channels in an array with the standard array nodes, then make a CHOP from the array.
 
-You can easily prepare your CHOP to receive multiple channels by using the basic array nodes of Unreal.
+![Combining channels into a CHOP](../assets/how-tos-CHOPs/chop_input_channels_merge.png?raw=true)
 
-![../assets/how-tos-CHOPs/chop_input_channels_merge.png?raw=true](../assets/how-tos-CHOPs/chop_input_channels_merge.png?raw=true)
+### Pass other types directly
 
-You first create your CHOP Channels, put them together in an array, and make it a CHOP.
+**Set TouchEngine Input** also accepts simpler types and converts them to a CHOP:
 
-## Pass various types directly to Set TouchEngine Input
+- an array of floats becomes one channel with one sample per value;
+- a single CHOP Channel, or an array of CHOP Channels, becomes a CHOP with those channels.
 
-The Set TouchEngine Input node remains flexible. You can pass arrays of float and this will internally make a valid CHOP internally. Note that this specific case will create a single Channel of many samples.
+## Read a CHOP from TouchEngine
 
-Additionally, you can pass a Channel directly to the Set TouchEngine Input, or an array of channels, and they will be turned to valid CHOPs internally.
+**Get TouchEngine Output** returns a CHOP structure. You can break it into channels and samples, or use these nodes:
 
-## Get Channel, Get Channel by Name
+- **Get Channel** and **Get Channel by Name** return one channel.
+- **Get Num Channels** and **Get Num Samples** return the CHOP's size.
 
-> ⚠️ **Note** ⚠️ that working with Get Channel, Get Num Samples **comes at a performance cost**. Those methods are helper that can be used on small datasets (read, small number of samples / channels). Users should prefer working with traditional getters, by ref, on larger sets.
+> ⚠️ **Get Channel**, **Get Num Channels** and **Get Num Samples** come at a performance cost. Use them on small CHOPs (few channels, few samples). For larger CHOPs, break the structure and work on the arrays by reference.
 
-Those are you base nodes when working with CHOPs after a Get TouchEngine Output node.
+You don't need **Is CHOP Input Valid** right after **Get TouchEngine Output**: use the node's Boolean result to know whether the output is valid.
 
-They will return a CHOP struct that you can break into channels and / or samples.
+## Is CHOP Input Valid
 
-## Is Valid
+**Is CHOP Input Valid** differs from the regular **Is Valid** node. A CHOP is valid when all its channels have the same number of samples, so a CHOP with no channels, or with empty channels, is still valid.
 
-This Is Valid node is slightly different than the regular Is Valid node. A CHOP is considered valid even if they are no CHOP Channels or samples. Therefore, as long as the object itself is valid and considered a CHOP, this Is Valid node should return True.
+## Break, make and split pins
 
-Directly placed after a Get TouchEngine Output node, the Is Valid node is not needed, since you can use the Result boolean to confirm if the output is valid or not.
+You don't have to use nodes to work with these structures. You can split and recombine pins, on CHOPs and on CHOP Channels, whichever reads best in your graph. These approaches give the same result:
 
-## Helpers
+![Splitting CHOP pins](../assets/how-tos-CHOPs/chop_splitting.png?raw=true)
 
-Helpers method are available for debugging purpose. CHOP To String and CHOP Channel To String can be used to quickly get the values to a string to be logged / printed out.
+## Performance
 
-Note that those are coming at a performance cost and shouldn't be abused, and stay in the debugging realm.
+> ⚠️ CHOPs are structures. When you pass them from one Blueprint to another, pass them **by reference** unless you need a copy: each copy has a cost, especially inside loops. The screenshots below show a CHOP passed by reference to a function of another Blueprint.
 
-## Optimize
+![Passing a CHOP to another Blueprint](../assets/how-tos-CHOPs/chops_to_other_bp_method.png?raw=true)
+![A function that takes a CHOP by reference](../assets/how-tos-CHOPs/chops_reference_in_method.png?raw=true)
 
-Based on the context, they are many ways you can optimize your code with those new data types. You can read and write more freely, loop through channels, work on a given specific channel, name specific channels... etc.
+## Debugging
 
-> ⚠️ UStructs are a bit more complex but complete objects. What it means for CHOPs is that when passing objects from one blueprint to the other, make sure you pass them by reference, unless a copy is justified. There is a cost coming with creating copies, especially when called within a loop. See bellow, how we pass the reference to a CHOP from one BP to another BP method.
-
-![../assets/how-tos-CHOPs/chops_to_other_bp_method.png?raw=true](../assets/how-tos-CHOPs/chops_to_other_bp_method.png?raw=true)
-![../assets/how-tos-CHOPs/chops_reference_in_method.png?raw=true](../assets/how-tos-CHOPs/chops_reference_in_method.png?raw=true)
-
-## Working with break / make, split pins.
-
-![../assets/how-tos-CHOPs/chop_splitting.png?raw=true](../assets/how-tos-CHOPs/chop_splitting.png?raw=true)
-
-The following approaches are giving the same result.
-
-You don't necessarily have to use nodes when working with UStructs. You can work on pins directly and use the worflows that you prefer or that seem fit for your specific cases.
-
-You can also split / recombine pins on CHOP Channels.
-
-> ⚠️ **Note** ⚠️ that working with Get Channel, Get Num Samples **comes at a performance cost**. Those methods are helper that can be used on small datasets (read, small number of samples / channels). Users should prefer working with traditional getters, by ref, on larger sets.
+**CHOP To Debug String** and **CHOP Channel To Debug String** convert a CHOP or a channel to a string that you can print or log. They are slow, so keep them for debugging.

@@ -8,35 +8,33 @@
 * **Supported platform:** Windows (Win64)
 * **Supported RHI:** DirectX 12 only. Vulkan support has been dropped, and DirectX 11 is not supported.
 
-TouchEngine allows the use of TouchDesigner components in Unreal Engine. The plugin currently supports most Custom Parameters, CHOP inputs/outputs, TOP inputs/outputs and DAT inputs/outputs.
+TouchEngine for UE runs TouchDesigner components (`.tox` files) inside Unreal Engine. From Blueprints and the Details panel, you can set most custom parameters, send CHOP, DAT and TOP inputs, and read CHOP, DAT and TOP outputs.
 
-TouchEngine requires an installed version of TouchDesigner and any paid license: TouchDesigner or TouchPlayer (Commercial/Pro/Educational). TouchEngine does not work with Non-Commercial licenses. We recommend using the latest official version of TouchDesigner: [available here 🔗.](https://derivative.ca/download)
+This repository contains the plugin. For a project with ready-to-run examples of every feature, see the [samples repository](https://github.com/TouchDesigner/TouchEngine-UE-Samples/).
 
-This repository is covering the TouchEngine For UE Plugin, for samples and samples documentation of the TouchEngine For UE Plugin, follow [this link 🔗](https://github.com/TouchDesigner/TouchEngine-UE-Samples/).
+## Requirements
 
-## Installation
+- **TouchDesigner installed** on every machine that runs the project, including machines that only run a packaged build. We recommend the [latest official version](https://derivative.ca/download).
+- **A paid license**: TouchDesigner or TouchPlayer (Commercial, Pro or Educational). TouchEngine does not work with Non-Commercial licenses.
+- **Unreal Engine 5.9 on Windows**, with DirectX 12 as the default RHI.
+- **Visual Studio 2026** (recommended), or Visual Studio 2022 17.14 or newer, only if you build the plugin from source or package a Blueprint-only project. See [Packaging](docs/packaging.md#3-blueprint-only-projects).
 
-Go to the Unreal Engine project directory for which you want to install the plugin. You should see at the root a `.uproject` file. If your project does not already have a `Plugins` folder, create a folder called `Plugins` within that directory. Place the `TouchEngine` folder into the Plugins folder.
+## Quick install
 
-> 💡 Note: If you cloned the repository, it is likely that the folder will be named TouchEngine-UE by default.
-> Rename it to TouchEngine or clone it as TouchEngine. The easiest approach is to grab the release [from the Releases page 🔗](https://github.com/TouchDesigner/TouchEngine-UE/releases).
+1. Download `TouchEngine-UE_<version>.zip` from the [Releases page](https://github.com/TouchDesigner/TouchEngine-UE/releases). Pick the release that matches your Unreal Engine version.
+2. Unzip it into your project's `Plugins` folder (create the folder next to your `.uproject` file if there isn't one). You should end up with `Plugins/TouchEngine/TouchEngine.uplugin`.
+3. Open the project. In **Edit > Plugins**, make sure **TouchEngine** is enabled, then restart the editor.
+4. In **Project Settings > Platforms > Windows**, set the **Default RHI** to **DirectX 12**.
 
-After you’ve followed these steps, to be sure that you’ve installed the plugin correctly, do the following:
+To install from source, update the plugin, or choose which TouchDesigner build is used, see [Installation](docs/install.md).
 
-- Open the project in Unreal Engine
-- Under Edit -> Plugins, select the “Project” category from the list on the left.
+## Documentation
 
-This should show `TouchEngine` along any other custom plugins you’ve installed. Make sure the `Enabled` check box is checked, and you’ve successfully installed the plugin.
-
-> 💡 Note: You should now restart Unreal Engine for the plugin changes to take effect.
-
-You can now get started and use the plugin in Unreal Engine.
-
-> Note: The plugin only supports DirectX 12. When packaging a project that uses the plugin, uncheck DX11 and Vulkan (SM5 and SM6) in the project's Windows targeted RHIs / shader formats. This also saves packaging time.
-
-* [Getting Started](docs/getting-started.md)
-* [Main features](docs/main-features.md)
-* [How To-s](docs/how-tos.md)
-* [Sync Modes](docs/sync-modes.md)
-* [Samples Project](https://github.com/TouchDesigner/TouchEngine-UE-Samples/)
-* [FAQ](docs/FAQ.md)
+- [Installation](docs/install.md): requirements, installing a release or from source, updating.
+- [Getting Started](docs/getting-started.md): create a TouchEngine Actor, import a `.tox`, read and write values.
+- [Main Features](docs/main-features.md): Details panel settings, events and Blueprint nodes.
+- [How-tos](docs/how-tos.md): working in the editor, and working with parameters, CHOPs, TOPs and DATs.
+- [Sync Modes](docs/sync-modes.md): cook modes, frame IDs, the input buffer and timeouts.
+- [Packaging](docs/packaging.md): what to set up before packaging a project.
+- [FAQ and troubleshooting](docs/FAQ.md), including the [known issues](docs/FAQ.md#known-issues).
+- [Samples project](https://github.com/TouchDesigner/TouchEngine-UE-Samples/)

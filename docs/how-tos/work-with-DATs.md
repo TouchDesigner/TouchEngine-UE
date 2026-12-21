@@ -1,14 +1,20 @@
 # How to work with DATs
 
-Working with DATs in 1.2.0 is not quite on-par with working with CHOPs and this is an area where we want to improve in a future update.
+DAT support is more limited than CHOP support.
 
-At the moment, the nodes available to work with DATs are as bellow.
+## Send data to a DAT input
 
-- Get Cell: returns FString of value at index row, col
-- Get Cell by Name: same as get cell, but uses the first cell of the row and column as their names
-- Get Row: returns a FString array of the row at index row
-- Get Row by Name: same as get row, but uses the first cell of the row as its name
-- Get Column: returns a FString array of the column at index col
-- Get Column by Name: same as get column, but uses the first cell of the column as its name
+Pass an array of strings to **Set TouchEngine Input**. TouchEngine receives it as a table with a single column, one row per string.
 
-When writing data or preparing data for a DAT Input, users can pass arrays of strings. Internally, this will result in creating a column.
+## Read a DAT output
+
+**Get TouchEngine Output** returns a DAT object. Read it with these nodes:
+
+- **Get Cell**: returns the cell at the given column and row.
+- **Get Cell by Name**: like **Get Cell**, but finds the row and the column by the text in their first cell.
+- **Get Row**: returns a row, as an array of strings.
+- **Get Row by Name**: like **Get Row**, but finds the row by the text in its first cell.
+- **Get Column**: returns a column, as an array of strings.
+- **Get Column by Name**: like **Get Column**, but finds the column by the text in its first cell.
+
+The DAT sample in the [samples project](https://github.com/TouchDesigner/TouchEngine-UE-Samples/) reads a table cell by cell to display a leaderboard.

@@ -1,40 +1,29 @@
 # How to work with parameters
 
-To work with parameters, simply interact with the details panel.
+The custom parameters of the loaded `.tox` appear in the Details panel, under **Component Settings > Parameters**. A change made there is sent to TouchEngine when the `.tox` is running, in Play mode or in the editor with **Allow Running in Editor**.
 
-Any property changed that is in the section Component Settings -> Parameters in PIE or in Editor mode (when the TouchEngine is running) will update the parameter internally.
+In Blueprints, use **Set TouchEngine Parameter** and **Get TouchEngine Parameter**, with the parameter name as identifier.
 
-You can, from blueprints, use the Set / Get TouchEngine Parameter nodes.
+## Supported parameter types
 
-Not all parameters types are compatible and not all of them are useful in this specific TouchEngine / Unreal context.
+| TouchDesigner type | In Unreal |
+|---|---|
+| Float, Int (one value) | Float, Integer |
+| Float, Int (several values) | Arrays of floats or integers |
+| Xy, Xyz, Xyzw, Uv, Uvw, Wh | Vectors (Vector 2D, Vector, Vector 4) or arrays of floats |
+| Rgb, Rgba | Linear Color or Color, or arrays of floats. The Details panel shows a color picker. |
+| Toggle | Boolean |
+| Pulse | Boolean: set it to true to pulse |
+| Menu | Integer: the index of the menu item |
+| Str, Strmenu, File, Folder | String |
 
-The compatible types are:
-* File
-* Float (of different sizes)
-* Folder
-* Int (of different sizes)
-* Menu
-* Pulse
-* Rgba
-* Rgb
-* Str
-* Strmenu
-* Toggle
-* Uv
-* Uvw
-* Wh
-* Xy
-* Xyz
-* Xyzw
+Other parameter types are not supported, or are not useful in Unreal.
 
-The main idea here is working with floats, ints, or strings.
+## Sliders and number fields
 
-Any parameter that is of size > 1 is compatible with arrays of floats, or in some cases vectors.
+Number parameters show a slider when TouchDesigner defines both a UI minimum and a UI maximum for them. Otherwise they show a plain number field.
 
-Menus are working as indices, with integers.
+- **While you drag a slider**, the value is sent to TouchEngine live.
+- **When you release the mouse**, the change is recorded for undo and the actor's construction script runs. Doing this only on release prevents frame drops while you drag.
 
-# Slider type properties (ints, floats)
-
-When updating a value using the slider, the change doesn’t trigger the construction blueprint of the actor to re-init anymore. This prevent frame drops when tweaking a property. However, this means that the value will update and be passed to the TouchEngine Component only when the mouse is released.
-
-> ⚠️TouchEngine supports range min/max and clamp min/max values. Users should set those to avoid cases where incredibly small or incredibly high values are being passed from / to TouchEngine / Unreal.
+> ⚠️ Set the range and clamp values of your parameters in TouchDesigner. Without them, very small or very large values can be passed between Unreal and TouchEngine.

@@ -1,25 +1,26 @@
 # How to use the plugin in editor mode
 
-# Start / stop
+## Start and stop
 
-When in editor mode, select any TouchEngine Actor or Actor with a TouchEngine Component re-parented.
+1. In the editor, select a TouchEngine Actor, or an actor reparented to have a TouchEngine Component.
+2. In the Details panel, turn on **Allow Running in Editor**.
 
-Toggle on the “Allow Running in Editor” button.
+   ![The Allow Running in Editor setting](../assets/how-tos-editor-mode/in_editor_mode_toggle.png?raw=true)
 
-![../assets/how-tos-editor-mode/in_editor_mode_toggle.png?raw=true](../assets/how-tos-editor-mode/in_editor_mode_toggle.png?raw=true)
+3. After a few seconds (1 to 10, depending on your hardware), the `.tox` is loaded in a TouchEngine process. You can now change its parameters and inputs, and see its outputs, without pressing Play.
 
-After 1-10 seconds, depending on your hardware, the component should be loaded in a TouchEngine process and you should be able to interact with any of its parameters or inputs / outputs.
+Turn **Allow Running in Editor** off to stop it.
 
-While in the blueprint editor, editing the blueprint and saving will trigger the blueprint to recompile and the component to be unloaded / reloaded into the engine.
+In the Blueprint editor, compiling or saving the Blueprint unloads and reloads the `.tox`.
 
-# Begin Play / End Play events
+## Begin Play and End Play events
 
-Use the TouchEngine events when needed in your blueprints. On TouchEngine Components, they are custom versions of the vanilla Begin Play and End Play events that are designed to be triggered when the `Allow Running in Editor` is turned on or off.
+The TouchEngine Component has its own **Begin Play** and **End Play** events. Unlike the standard Blueprint events, they also fire when **Allow Running in Editor** is turned on or off. Use them for logic that must run both in the editor and in Play mode.
 
-# Breakpoints and debugging
+## Breakpoints and debugging
 
-Blueprints Breakpoints do not work with `Allow Running in Editor` turned on as the components would be running from the same thread as the Editor itself.
+Blueprint breakpoints don't stop execution while **Allow Running in Editor** is on, because the component runs on the editor's own thread.
 
-Though, you should always see the data flow on a running component (similar to the screenshot bellow) and also see messages in the output log that the breakpoints are actually triggered.
+You can still watch the data flow on a running component, as in the screenshot below, and the Output Log shows when a breakpoint is reached.
 
-![../assets/how-tos-editor-mode/in_editor_mode_debug.png?raw=true](../assets/how-tos-editor-mode/in_editor_mode_debug.png?raw=true)
+![Data flow on a component running in the editor](../assets/how-tos-editor-mode/in_editor_mode_debug.png?raw=true)

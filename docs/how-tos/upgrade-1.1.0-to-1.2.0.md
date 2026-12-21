@@ -1,5 +1,7 @@
 # Upgrading CHOP related blueprints from 1.1.0 to 1.2.0
 
+> 💡 This page is only for projects made with plugin version 1.1.0. Current CHOP documentation: [How to work with CHOPs](work-with-CHOPs.md).
+
 CHOPs were entirely reworked in this new version of the TouchEngine for UE Plugin.
 
 This is a breaking change.
@@ -28,11 +30,11 @@ They should be easily fixed overall.
 
 ![Untitled](../assets/how-tos-upgrade-1.1.0-to-1.2.0/Untitled%201.png)
 
-The node changed. You can just right click it and click “Refresh” for the error to disappear.
+The node changed. You can just right click it and click âRefreshâ for the error to disappear.
 
 ![Untitled](../assets/how-tos-upgrade-1.1.0-to-1.2.0/Untitled%202.png)
 
-Now, keep in mind that this Value pin doesn’t output what you expect it to output anymore. But as a wildcard, it is likely still set to output the previous, now invalid type.
+Now, keep in mind that this Value pin doesnât output what you expect it to output anymore. But as a wildcard, it is likely still set to output the previous, now invalid type.
 
 This is now outputting a TouchEngine CHOP Structure. It means that what happens down your blueprint flow and how you used to use this value might be impacted negatively.
 
@@ -46,7 +48,7 @@ We consider a blueprint with a variable named CHOP, of type Object.
 
 You might have Get CHOP or Set CHOP nodes in your blueprint.
 
-You’ll see that they are still set to UObjects.
+Youâll see that they are still set to UObjects.
 
 Change your variable type to TouchEngine CHOP like in the following screenshot:
 
@@ -80,11 +82,11 @@ In my origin blueprint, I can now pass a TouchEngine CHOP.
 
 There might be cases where you used an Is Valid node to confirm that a UObject was of a valid format to use down your blueprint.
 
-This node is not compatible with our new CHOP type. You can instead use the “Is Valid” node of the TouchEngine section.
+This node is not compatible with our new CHOP type. You can instead use the âIs Validâ node of the TouchEngine section.
 
-Note that this node can be costly and you shouldn’t abuse it.
+Note that this node can be costly and you shouldnât abuse it.
 
-You can assume that a CHOP is always valid when it’s outputted from the Get TouchEngine Output node.
+You can assume that a CHOP is always valid when itâs outputted from the Get TouchEngine Output node.
 
 Use the node to confirm that there is at least 1 channel or that all channels have the same number of samples.
 
@@ -106,7 +108,7 @@ You will now need to pass a TouchEngine CHOP.
 
 This is now getting the first channel of my TouchEngine CHOP Structure.
 
-Alternatively, because TouchEngine CHOPs are now structures, you can split the pin by doing a right click on the pin, when it’s a TouchEngine CHOP, to work with an array of channels right away.
+Alternatively, because TouchEngine CHOPs are now structures, you can split the pin by doing a right click on the pin, when itâs a TouchEngine CHOP, to work with an array of channels right away.
 
 ![Untitled](../assets/how-tos-upgrade-1.1.0-to-1.2.0/Untitled%2012.png)
 
@@ -114,7 +116,7 @@ becomes
 
 ![Untitled](../assets/how-tos-upgrade-1.1.0-to-1.2.0/Untitled%2013.png)
 
-This is the same as using “break”:
+This is the same as using âbreakâ:
 
 ![Untitled](../assets/how-tos-upgrade-1.1.0-to-1.2.0/Untitled%2014.png)
 

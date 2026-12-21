@@ -1,18 +1,81 @@
 # Installation
 
-Go to the Unreal Engine project directory for which you want to install the plugin. You should see at the root a `.uproject` file. If your project does not already have a `Plugins` folder, create a folder called `Plugins` within that directory. Place the `TouchEngine` folder into the Plugins folder.
+## Requirements
 
-After you’ve followed these steps, to be sure that you’ve installed the plugin correctly, do the following:
+- **Windows and Unreal Engine 5.9**, with DirectX 12 as the default RHI. See [Set DirectX 12 as the default RHI](#set-directx-12-as-the-default-rhi).
+- **TouchDesigner 2025.33550 or newer**, installed on every machine that runs the project, including machines that only run a packaged build.
+- **A paid license**: TouchDesigner or TouchPlayer (Commercial, Pro or Educational). TouchEngine does not work with Non-Commercial licenses.
+- **Only to build the plugin from source:** Visual Studio 2026 (recommended), or Visual Studio 2022 17.14 or newer, with the "Game development with C++" workload.
 
-- Open the project in Unreal Engine
-- Under Edit -> Plugins, select the “Project” category from the list on the left.
+## Install a release (recommended)
 
-This should show `TouchEngine` along any other custom plugins you’ve installed. Make sure the `Enabled` check box is checked, and you’ve successfully installed the plugin.
+1. Download `TouchEngine-UE_<version>.zip` from the [Releases page](https://github.com/TouchDesigner/TouchEngine-UE/releases). Pick the release that matches your Unreal Engine version.
+2. Go to your project folder, the one that contains the `.uproject` file. Create a `Plugins` folder if there isn't one.
+3. Unzip the archive into `Plugins`. Check the result: it must be `Plugins/TouchEngine/TouchEngine.uplugin`, not `Plugins/TouchEngine/TouchEngine/TouchEngine.uplugin`.
+4. [Enable the plugin](#enable-the-plugin).
 
-> 💡 Note: You should now restart Unreal Engine for the plugin changes to take effect.
+A release contains prebuilt binaries, so you don't need a compiler to use it, even in a Blueprint-only project.
 
-You can now get started and use the plugin in Unreal Engine.
+## Install from source
 
-> Note: The plugin only supports DirectX 12. When packaging a project that uses the plugin, uncheck DX11 and Vulkan (SM5 and SM6) in the project's Windows targeted RHIs / shader formats. This also saves packaging time.
+Clone the branch that matches your engine version into your project's `Plugins` folder, in a folder named `TouchEngine`:
 
-* [Getting Started](getting-started.md)
+```
+git clone --branch UE5.9-Release https://github.com/TouchDesigner/TouchEngine-UE.git Plugins/TouchEngine
+```
+
+> 💡 Without the last argument, Git names the folder `TouchEngine-UE`. Rename it to `TouchEngine`.
+
+The repository doesn't contain the plugin's compiled modules, so the plugin has to be built:
+
+- **C++ projects** (projects with a `Source` folder): open the `.uproject`. Unreal reports that modules are missing or out of date and offers to rebuild them. Accept, or build the project from Visual Studio.
+- **Blueprint-only projects**: Unreal doesn't offer to build the plugin on startup for these projects. Build a plugin package with RunUAT, then install that package like a release:
+
+  ```
+  call "<UE folder>\Engine\Build\BatchFiles\RunUAT.bat" BuildPlugin -Plugin="<repository folder>\TouchEngine.uplugin" -Package="<output folder>\TouchEngine" -TargetPlatforms=Win64 -Rocket
+  ```
+
+  - `<UE folder>` is your engine installation, for example `C:\Program Files\Epic Games\UE_5.9`.
+  - `<output folder>` must be outside the repository and outside your project.
+  - When the build finishes, copy `<output folder>\TouchEngine` into your project's `Plugins` folder.
+
+Then [enable the plugin](#enable-the-plugin).
+
+## Enable the plugin
+
+1. Open the project in Unreal Engine.
+2. Open **Edit > Plugins** and select the **Project** category on the left, or search for `TouchEngine`.
+3. Make sure **Enabled** is checked for **TouchEngine**. Depending on how the plugin was installed, it can start disabled.
+4. Restart the editor when prompted.
+
+## Set DirectX 12 as the default RHI
+
+TouchEngine only works with DirectX 12. In **Project Settings > Platforms > Windows > Targeted RHIs**, set **Default RHI** to **DirectX 12**.
+
+With DirectX 11 or Vulkan, loading a `.tox` fails with an error saying that the current RHI is not supported.
+
+Before you package, also remove the DirectX 11 and Vulkan shader formats. See [Packaging](packaging.md#1-use-directx-12-only).
+
+## Update the plugin
+
+1. Close Unreal Engine.
+2. Delete the `Plugins/TouchEngine` folder.
+3. Install the new version as described above.
+
+If you installed from source and pull new changes instead, delete `Plugins/TouchEngine/Binaries/Win64` and `Plugins/TouchEngine/Intermediate` before opening the project, so that everything is rebuilt. Don't delete `Binaries/ThirdParty`: it contains `TouchEngine.dll`.
+
+## Choose which TouchDesigner build TouchEngine uses
+
+By default, TouchEngine uses the TouchDesigner build that was installed most recently on the machine.
+
+To use a specific build, place one of the following next to the `.tox` you're loading, named `TouchEngine`:
+
+- a Windows shortcut (`.lnk`) to a TouchDesigner installation;
+- a symbolic link to a TouchDesigner installation;
+- a full TouchDesigner installation.
+
+You can also set the `TOUCHENGINE_APP_PATH` environment variable to the TouchDesigner installation to use.
+
+---
+
+Next: [Getting Started](getting-started.md)

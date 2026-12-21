@@ -1,179 +1,126 @@
 # Getting Started
 
-# Getting started with the TouchEngine Actor
+This page takes you from a TouchDesigner component to a working actor in Unreal. It assumes the plugin is [installed and enabled](install.md).
 
-Once you installed and enabled the TouchEngine For UE plugin in your project, the easiest way to get started is by creating a new TouchEngine Actor.
+## 1. Create a TouchEngine Actor
 
-To do so, go to the content browser and right-click any empty space, then click the Blueprint Class item as in the following sceenshot.
+The TouchEngine Actor is an actor with a TouchEngine Component already set up. It's the easiest and recommended starting point.
 
-![assets/getting-started/select_blueprint_class.png?raw=true](assets/getting-started/select_blueprint_class.png?raw=true)
+1. In the Content Browser, right-click an empty space and select **Blueprint Class**.
 
-You then want to click on the "All classes" dropdown to show every additional blueprint classes you can add to your project.
+   ![The Blueprint Class menu item](assets/getting-started/select_blueprint_class.png?raw=true)
 
-Use the search menu and type `touchengine` to show the TouchEngine Actor class.
+2. Expand **All Classes**, search for `touchengine` and select **TouchEngine Actor**.
 
-![assets/getting-started/new_blueprint_class_touchengine_actor.png?raw=true](assets/getting-started/new_blueprint_class_touchengine_actor.png?raw=true)
+   ![TouchEngine Actor in the class picker](assets/getting-started/new_blueprint_class_touchengine_actor.png?raw=true)
 
-You can now click on it an this will be added to your content browser as a new actor. You should name it carefully: we suggest to prefix with `TE` or `TouchEngine` in its name as a reminder that it is a TouchEngine Actor.
+3. Name the new Blueprint. A `TE` or `TouchEngine` prefix helps you recognize TouchEngine actors later.
 
-![assets/getting-started/new_touchengine_actor.png?raw=true](assets/getting-started/new_touchengine_actor.png?raw=true)
+   ![A new TouchEngine Actor in the Content Browser](assets/getting-started/new_touchengine_actor.png?raw=true)
 
-You can now double click it and start to customize everything to your needs. It is already setup with a TouchEngine Component and ready for use.
+4. Double-click it to open it. It already contains a TouchEngine Component, ready to use.
 
-![assets/getting-started/vanilla_touchengine_actor_bp.png?raw=true](assets/getting-started/vanilla_touchengine_actor_bp.png?raw=true)
+   ![A new TouchEngine Actor Blueprint](assets/getting-started/vanilla_touchengine_actor_bp.png?raw=true)
 
-This is the best and easiest path to follow and the recommended approach.
+## 2. Save your component as a .tox and import it
 
-# The TouchEngine Component
+1. In TouchDesigner, go to the network that contains the component you want to use. Right-click the component and select **Save Component .tox...**.
+2. Save the file inside your Unreal project's `Content` folder, for example in a `Content/Tox` folder.
 
-## [Events](main-features.md#events) 
+   ![Save Component .tox in TouchDesigner](assets/getting-started/save_as_tox.png?raw=true)
 
-### The available events and what they do
+3. Unreal detects the new file and offers to import it. Click **Import**. You can also drag a `.tox` file into the Content Browser.
 
-- On Tox Started Loading
-    - Called as soon as the TouchEngine starts loading the .tox file.
-- On Tox Loaded
-    - Called when the TouchEngine instance loads the .tox file. 
-- On Tox Reset
-    - Called when the TouchEngine instance is reset, and data is cleared.
-- On Tox Failed Load
-    - Called when the TouchEngine instance failed to load the .tox file.    
-    - Error Message: A reason describing why the tox failed to load.
-- On Tox Unloaded
-    - Called when the TouchEngine instance unloads the .tox file.
-    - It might be called multiple times and it is also called after On Tox Failed Load.
-- On Start Frame
-    - Called before sending the inputs to the TouchEngine.    
-    - Frame Data: 
-        * Frame Data Frame ID: The frame identifier, which is unique for this component, until it is restarted.
-- On End Frame
-    - Called after receiving the outputs from the TouchEngine.
-    - Is Successful: True when Result is Success and the frame wasn’t dropped (Frame Data Was Frame Dropped)
-    - Result: (Use a “switch” node)
-        - Success
-        - Inputs Discarded
-        - Internal TouchEngine Error
-        - Cancelled
-        - Bad Request
-        - Failed To Start Cook    
-    - Frame Data: 
-        - Frame ID: The frame identifier, which is unique for this component, until it is restarted.
-        - Tick Latency: The number of ticks it took since On Start Frame was last called.
-        - Latency: The number of milliseconds it took since On Start Frame was last called.
-        - Was Frame Dropped: When Unreal runs faster than the TouchEngine sub process, it can happen that the frame gets dropped, although the cook happened and be successful. In that case, the Output wouldn’t have updated.
-        - Frame Last Updated: The frame identifier of the last frame we received updated data from TouchEngine.
-        - Cook Start Time: The internal start time of this cook returned by TouchEngine.
-        - Cook End Time: The internal end time of this cook returned by TouchEngine.
-- Begin Play
-    - Begin Play for the Component.
-    - Different from the Blueprint Begin Play, as it also fires In Editor.
-    - When working in both Editor and PIE, this event should be preferred.
-- End Play
-    - End Play for the Component.
-    - Different from the Blueprint End Play, as it also fires In Editor.
-    - When working in both Editor and PIE, this event should be preferred.
-- On Component Activated
-    - Called when a Component has been activated, with parameter indicating if it was from a Reset.
-    - Component: The Component Actor Object
-    - Reset: Whether the Component Activated event triggered following a Reset.
-- On Component Deactivated
-    - Called when a Component has been deactivated.
-    - Component: The Component Actor Object
+   ![Unreal's import prompt](assets/getting-started/import_prompt_unreal.png?raw=true)
 
-### Adding events from the TouchEngine Component to your Blueprint
+4. Unreal creates a **Tox Asset**, a small asset that stores the path to the `.tox` file.
 
-When in the blueprint editor with a TouchEngine Component, with the TouchEngine Component selected (Components pane, on the left), you will see in Details panel on the right in the list of events various events that can be used in the current blueprint and related to the TouchEngine Component.
+   ![A Tox Asset in the Content Browser](assets/getting-started/toxAsset.png?raw=true)
 
-![assets/getting-started/touchengine_component_events.PNG?raw=true](assets/getting-started/touchengine_component_events.png?raw=true)
+### About Tox Assets
 
-## Inputs / outputs and parameters
+- You can also create an empty Tox Asset (right-click in the Content Browser, then **TouchEngine > Tox Asset**) and set its file path afterwards.
 
-Find in the details panel of your blueprint all the parameters, inputs, outputs exposed by the TouchDesigner .tox you are loading.
+  ![Creating a Tox Asset from the Content Browser](assets/getting-started/create_toxAsset.png?raw=true)
 
-![assets/getting-started/touchengine_component_settings.png?raw=true](assets/getting-started/touchengine_component_panel.png?raw=true)
+- When the `.tox` is inside the project's `Content` folder, its path is stored relative to that folder, so the project can be moved or shared.
+- Keep your `.tox` files inside `Content`. A `.tox` stored anywhere else is not included when you package the project. See [Packaging](packaging.md#2-include-your-tox-files).
 
-The list in the details panel, in the "Component Settings" drop down section will contain all parameters of the .tox you are using as well as Inputs and Outputs.
+## 3. Assign the .tox to the actor
 
-TouchEngine Inputs as well as TouchEngine Parameters can be edited in the details panel.
+Select the TouchEngine Component, in the Blueprint or on an actor placed in a level, and set its **Tox Asset** property: drag the Tox Asset onto it, or pick it from the dropdown.
 
-Hovering over the display name for each will show the identifier of the Unreal property. For Parameters, it will match the Parameter Name in Touch. For Inputs an Outputs, this should match the OP name. You need to use this identifier when you get / set Inputs / Outputs while in the blueprint editor and pass (or get) changes to (or from) the TouchEngine Component.
+![Assigning a Tox Asset in the Details panel](assets/getting-started/toxAsset_to_UnrealComponentDetailsPanel.png?raw=true)
 
-If you are looking for a complete sample on how to get / set every type of TouchEngine Parameters families currently supported, please have a look at the TouchEngine-UE-Sample repository.
+The `.tox` then loads:
 
-# Tox Asset
+- when you press Play, if **Load On Begin Play** is checked (the default);
+- in the editor, without Play, if you check **Allow Running in Editor**. See [How to use the plugin in editor mode](how-tos/work-in-editor.md).
 
-In the content browser, users can create Tox Assets. 
+The first load takes a few seconds, because TouchEngine starts a TouchDesigner process in the background.
 
-![assets/getting-started/create_toxAsset.png](assets/getting-started/create_toxAsset.png)
+## 4. Read and write values
 
-Tox assets are an asset path that gets created when drag n dropping a .tox file to the content browser, or when important a .tox file following the import prompt. They can also be created “empty” for a path to be filled. The path picked will resolve itself to be absolute or relative based to the .uproject location.
+Once the `.tox` is loaded, the **Component Settings** section of the Details panel lists its parameters, inputs and outputs.
 
-Note that a Tox asset with an absolute path will not see its .tox being packaged with the project.
+![The TouchEngine Component in the Details panel](assets/getting-started/touchengine_component_panel.png?raw=true)
 
-# Using a custom COMP in Unreal / Loading a .tox file
+- You can edit parameters and inputs directly in the Details panel.
+- Hover over a name to see its identifier. For parameters, it is the parameter name in TouchDesigner. For inputs and outputs, it is the name of the In or Out operator.
+- In Blueprints, pass that identifier to these nodes:
+  - **Set TouchEngine Parameter** and **Get TouchEngine Parameter**
+  - **Set TouchEngine Input** and **Get TouchEngine Input**
+  - **Get TouchEngine Output**
 
-The file that you’ll need to be able to implement a project designed in TouchDesigner into an Unreal Engine project is a .tox file. To generate one of these from a TouchDesigner project, first open the project in TouchDesigner.
+The [how-tos](how-tos.md) cover each type of data, and the [samples project](https://github.com/TouchDesigner/TouchEngine-UE-Samples/) has a working example of every supported parameter type.
 
-Navigate to the network containing the component you want to turn into a .tox file. Right-click on the component and select “Save Component .tox…”. Save the file inside the UE project’s “Content” folder. We usually create a new folder named "tox" or "tox files" in which we place them.
+## 5. React to events
 
-![assets/getting-started/save_as_tox.png?raw=true](assets/getting-started/save_as_tox.png?raw=true)
+The TouchEngine Component raises events such as **On Tox Loaded**, **On Tox Failed Load** and **On End Frame**. To use one, select the TouchEngine Component in the Blueprint's **Components** panel, then click **+** next to the event in the Details panel.
 
-Unreal will then prompt you to import a new file. Hit import and Unreal will generate a new .uasset.
+![TouchEngine Component events in the Details panel](assets/getting-started/touchengine_component_events.png?raw=true)
 
-![assets/getting-started/import_prompt_unreal.png?raw=true](assets/getting-started/import_prompt_unreal.png?raw=true)
+Every event and the data it provides are described in [Main Features: Events](main-features.md#events).
 
-You should now see a new ToxAsset in your content browser.
+## Add a TouchEngine Component to an existing actor
 
-![assets/getting-started/toxAsset.png?raw=true](assets/getting-started/toxAsset.png?raw=true)
+The TouchEngine Component can't be added from the Blueprint editor's **Add** button. To give an existing actor a TouchEngine Component, either:
 
-You can use this new ToxAsset with a drag n drop to the details panel Tox Panel property of an existing TouchEngine Actor. An alternative is to select if from the dropdown menu of the Tox Asset property of the TouchEngine Actor.
+- add the component in the actor's C++ base class; or
+- reparent the Blueprint to **TouchEngineActor**, or to a C++ class that has a TouchEngine Component.
 
-![assets/getting-started/toxAsset_to_UnrealComponentDetailsPanel.png?raw=true](assets/getting-started/toxAsset_to_UnrealComponentDetailsPanel.png?raw=true)
+> ⚠️ Reparenting can cause issues and data loss. We don't recommend reparenting Pawns or Characters, because they are not plain Actors.
 
-# Adding the “TouchEngine Component” to an existing actor
+To reparent a Blueprint:
 
-Currently, the standalone TouchEngine Component (when it is not already part of a TouchEngine Actor) can only be added directly to C++ classes. In order to get the component on a Blueprint class, you'll need to derive that class from a C++ class with the component setup in it.
+1. Open the Blueprint and select **File > Reparent Blueprint**.
 
-If you're creating a new Actor object, parent it to a C++ class with a TouchEngine Compoment added.
+   ![The Reparent Blueprint menu item](assets/getting-started/reparent_menu_item.png?raw=true)
 
-For adding the component to an existing Actor, you're going to need to either add a TouchEngine Component into the base C++ class **or** reparent the Blueprint. Note that reparenting can cause issues and data loss. We do not advise reparenting Pawns or Characters as they are not base Actors.
+2. Select **TouchEngineActor**, the default Actor class with a TouchEngine Component, or your own C++ class.
 
-To reparent an existing blueprint actor, open the blueprint you want the component added to, select "File" at the top, and select "Reparent Blueprint".
+   ![Selecting TouchEngineActor as the new parent](assets/getting-started/reparent_touchengineactor.png?raw=true)
 
-![assets/getting-started/reparent_menu_item.png?raw=true](assets/getting-started/reparent_menu_item.png?raw=true)
+3. The TouchEngine Component now appears in the Blueprint's **Components** panel.
 
-If you don't have a C++ class with a TouchEngine Component, select "TouchEngineActor" from the dialog that pops up. This is the default Actor class with the TouchEngine Compoment attached.
+   ![The TouchEngine Component after reparenting](assets/getting-started/reparent_new_component.png?raw=true)
 
-![assets/getting-started/reparent_touchengineactor.png?raw=true](assets/getting-started/reparent_touchengineactor.png?raw=true)
+   All its settings are visible in the Details panel.
 
-Once you do this, you should see the TouchEngine Component appear in the Blueprint's "Components" panel.
+   ![The TouchEngine Component settings in the Details panel](assets/getting-started/details_panel_view.png?raw=true)
 
-![assets/getting-started/reparent_new_component.png?raw=true](assets/getting-started/reparent_new_component.png?raw=true)
+## Animate TouchEngine values with Sequencer
 
-All properties related to the TouchEngine Component will now also be visible in your blueprint details panel.
+Sequencer can't animate TouchEngine parameters directly. Animate a Blueprint variable instead, and pass its value on:
 
-![assets/getting-started/details_panel_view.png?raw=true](assets/getting-started/details_panel_view.png?raw=true)
+1. In the Blueprint that holds the TouchEngine Component, add a variable of the matching type.
+2. On that variable, check **Instance Editable** and **Expose to Cinematics**.
 
-Note that, creating a TouchEngine Component from the content browser and adding it to an actor (through Add or by drag n drop) **doesn't** change the parent class of your Actor blueprint. This will still be an Actor blueprint with limited features compared to the TouchEngine Actor and is **not** an alternative solution to reparenting.
+   ![Variable settings for Sequencer](assets/getting-started/variable_for_sequencer.png?raw=true)
 
-# Sequencer
+3. Animate the variable in the Level Sequencer.
+4. In the Blueprint, send its value to TouchEngine with **Set TouchEngine Parameter** or **Set TouchEngine Input**, for example on Tick.
 
-For setting up TouchEngine variables with the Level Sequencer, add a variable corresponding to the TouchEngine variable to the Blueprint holding it, and set it with either "Get TouchEngine Input" if the variable is an input or "Get TouchEngine Output" if it's an output variable.
+## Using a specific build of TouchEngine
 
-Make sure the variable added to the Blueprint has the values "Exposed to Cinematics" and "Instance Editiable" checked to be available in the Level Sequencer.
-
-![assets/getting-started/variable_for_sequencer.png](assets/getting-started/variable_for_sequencer.png?raw=true)
-
-# Using a specific build of TouchEngine
-
-By default, the TouchEngine build used by the Unreal Plugin will be from the most recently installed TouchDesigner on the system.
-
-To override and use a specific build, the Unreal Plugin looks for a shortcut named “TouchEngine” when loading.
-
-If you place any of the following, named "TouchEngine", alongside the .tox you're opening, it will use that build
-
-- a Windows .lnk to a TouchDesigner installation
-- a symlink to a TouchDesigner installation
-- a full TouchDesigner installation
-
-Lastly, you can also use the env variable `TOUCHENGINE_APP_PATH`.
+See [Installation: Choose which TouchDesigner build TouchEngine uses](install.md#choose-which-touchdesigner-build-touchengine-uses).
