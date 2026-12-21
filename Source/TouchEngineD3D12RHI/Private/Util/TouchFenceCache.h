@@ -15,7 +15,6 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Containers/CircularQueue.h"
 #include "Rendering/Importing/TouchTextureImporter.h"
 #include "Containers/Queue.h"
 #include "Util/TouchEngineStatsGroup.h"
@@ -74,9 +73,16 @@ namespace UE::TouchEngine::D3DX12
 		class FOwnedFenceData
 		{
 			TSharedRef<FFenceData> FenceData;
-			
+
+			/** Guards the state below: TouchEngine callbacks and the thread dropping Unreal's last reference both update it. Never held while taking another lock. */
+			mutable FCriticalSection StateMutex;
 			TOptional<TEObjectEvent> Usage;
 			bool bUsedByUnreal = true;
+			/** True while the fence is in ReadyForUsage, so that it is never queued, and so never handed out, twice. */
+			bool bQueuedForReuse = false;
+
+			/** Claims the fence for ReadyForUsage if neither Unreal nor TouchEngine uses it and it is not queued yet. StateMutex must be held. */
+			bool TryClaimForReuse_Locked();
 
 		public:
 
@@ -85,12 +91,15 @@ namespace UE::TouchEngine::D3DX12
 			{}
 			~FOwnedFenceData();
 
-			void ReleasedByUnreal();
-			void UpdateTouchUsage(TEObjectEvent NewUsage);
-			const TOptional<TEObjectEvent>& GetTouchUsage() const { return Usage; }
+			/** Unreal dropped its last reference to the fence. Returns true if the caller must now add the fence to ReadyForUsage. */
+			bool ReleasedByUnreal();
+			/** TouchEngine sent an event for the fence. Returns true if the caller must now add the fence to ReadyForUsage. */
+			bool UpdateTouchUsage(TEObjectEvent NewUsage);
+			/** The fence was taken out of ReadyForUsage and is about to be handed to a new Unreal user. */
+			void MarkReused();
+			TOptional<TEObjectEvent> GetTouchUsage() const;
 
-			bool IsReadyForReuse() const { return !bUsedByUnreal && (!Usage || Usage.GetValue() != TEObjectEventBeginUse); }
-			TSharedRef<FFenceData> GetFenceData() const { return FenceData; } 
+			TSharedRef<FFenceData> GetFenceData() const { return FenceData; }
 			TSharedRef<FFenceData>& GetFenceData() { return FenceData; } 
 		};
 		
@@ -105,8 +114,12 @@ namespace UE::TouchEngine::D3DX12
 		/** Created using CreateUnrealOwnedFence */
 		TMap<HANDLE, TSharedRef<FOwnedFenceData>> OwnedFences;
 		FCriticalSection OwnedFencesMutex;
-		/** When a fence is ready to be reused, it will be enqueued here. */
-		TCircularQueue<TSharedPtr<FOwnedFenceData>> ReadyForUsage {10}; // Circular Queue to have access to the queue size and limit the amount of items
+		/**
+		 * When a fence is ready to be reused, it will be enqueued here.
+		 * Not capped: every owned fence stays alive in OwnedFences until shutdown anyway, so a cap only stopped fences from being reused,
+		 * and new ones were created instead. Uncapped, the pool never holds more fences than were in use at the same time.
+		 */
+		TQueue<TSharedPtr<FOwnedFenceData>> ReadyForUsage;
 		FCriticalSection ReadyForUsageMutex;
 		
 		TSharedPtr<FOwnedFenceData> CreateOwnedFence_AnyThread();

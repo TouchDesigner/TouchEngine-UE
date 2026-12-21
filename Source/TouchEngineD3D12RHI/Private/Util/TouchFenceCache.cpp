@@ -124,6 +124,8 @@ namespace UE::TouchEngine::D3DX12
 			}
 			if (OwnedData)
 			{
+				// Mark it as used by Unreal again, otherwise TouchEngine's next EndUse would put it back in the pool while it is still in use here
+				OwnedData->MarkReused();
 				OwnedData->GetFenceData()->LastValue = OwnedData->GetFenceData()->NativeFence->GetCompletedValue();
 				UE_LOG(LogTouchEngineD3D12RHI, Verbose, TEXT("Reusing owned fence `%s` of inital value: `%llu` (GetCompletedValue returned: `%llu`)"),
 					*OwnedData->GetFenceData()->DebugName, OwnedData->GetFenceData()->LastValue, OwnedData->GetFenceData()->NativeFence->GetCompletedValue());
@@ -131,6 +133,11 @@ namespace UE::TouchEngine::D3DX12
 			else
 			{
 				OwnedData = CreateOwnedFence_AnyThread();
+				if (!OwnedData)
+				{
+					UE_LOG(LogTouchEngineD3D12RHI, Error, TEXT("Failed to create a D3D12 fence to share with TouchEngine"));
+					return nullptr;
+				}
 				UE_LOG(LogTouchEngineD3D12RHI, Verbose, TEXT("Creating new owned fence `%s` of inital value: `%llu` (GetCompletedValue returned: `%llu`)"),
 					*OwnedData->GetFenceData()->DebugName, OwnedData->GetFenceData()->LastValue, OwnedData->GetFenceData()->NativeFence->GetCompletedValue());
 			}
@@ -138,14 +145,14 @@ namespace UE::TouchEngine::D3DX12
 
 		return MakeShareable<FFenceData>(&OwnedData->GetFenceData().Get(), [WeakThis = AsWeak(), OwnedData](FFenceData*)
 		{
-			OwnedData->ReleasedByUnreal();
-			if (OwnedData->IsReadyForReuse())
+			// True only if this call is what made the fence free (TouchEngine's EndUse may arrive before or after this), so it is queued once
+			if (OwnedData->ReleasedByUnreal())
 			{
 				const TSharedPtr<FTouchFenceCache> PinThis = WeakThis.Pin();
 				if (PinThis)
 				{
 					FScopeLock Lock(&PinThis->ReadyForUsageMutex);
-					PinThis->ReadyForUsage.Enqueue(OwnedData); // If the queue is full, this item will not be enqueued and will end up being destroyed
+					PinThis->ReadyForUsage.Enqueue(OwnedData);
 				}
 			}
 		});
@@ -261,19 +268,49 @@ namespace UE::TouchEngine::D3DX12
 		{
 			UE_LOG(LogTouchEngineD3D12RHI, Verbose, TEXT("Releasing NativeFence '%s' with value completedvalue %lld, and LastValue %lld.  Usage: %s"),
 				*FenceData->DebugName, FenceData->NativeFence->GetCompletedValue(), FenceData->LastValue, Usage ? *TEObjectEventToString(Usage.GetValue()) : TEXT("<not set>"))
-			FenceData->NativeFence->Release();
+			// Do not call NativeFence->Release() here: NativeFence is a ComPtr holding the only reference, and it releases it when FenceData is destroyed.
+			// Releasing it here as well released the fence twice, the second time on a destroyed object.
 		}
 	}
 
-	void FTouchFenceCache::FOwnedFenceData::ReleasedByUnreal()
+	bool FTouchFenceCache::FOwnedFenceData::TryClaimForReuse_Locked()
 	{
-		bUsedByUnreal = false;
+		// After TEObjectEventRelease, TouchEngine has destroyed its side of the fence (only happens at shutdown), so it cannot be handed out again
+		const bool bUsedByTouchEngine = Usage && (Usage.GetValue() == TEObjectEventBeginUse || Usage.GetValue() == TEObjectEventRelease);
+		if (bUsedByUnreal || bUsedByTouchEngine || bQueuedForReuse)
+		{
+			return false;
+		}
+		bQueuedForReuse = true;
+		return true;
 	}
 
-	void FTouchFenceCache::FOwnedFenceData::UpdateTouchUsage(TEObjectEvent NewUsage)
+	bool FTouchFenceCache::FOwnedFenceData::ReleasedByUnreal()
 	{
+		FScopeLock Lock(&StateMutex);
+		bUsedByUnreal = false;
+		return TryClaimForReuse_Locked();
+	}
+
+	bool FTouchFenceCache::FOwnedFenceData::UpdateTouchUsage(TEObjectEvent NewUsage)
+	{
+		FScopeLock Lock(&StateMutex);
 		UE_LOG(LogTouchEngineD3D12RHI, Verbose, TEXT("[UpdateTouchUsage] '%s' usage => %s"), *FenceData->DebugName, *TEObjectEventToString(NewUsage));
 		Usage = NewUsage;
+		return TryClaimForReuse_Locked();
+	}
+
+	void FTouchFenceCache::FOwnedFenceData::MarkReused()
+	{
+		FScopeLock Lock(&StateMutex);
+		bUsedByUnreal = true;
+		bQueuedForReuse = false;
+	}
+
+	TOptional<TEObjectEvent> FTouchFenceCache::FOwnedFenceData::GetTouchUsage() const
+	{
+		FScopeLock Lock(&StateMutex);
+		return Usage;
 	}
 
 	void FTouchFenceCache::OnSharedFenceReleasedByTouchEngine(const FSharedFenceData& SharedFence)
@@ -352,11 +389,10 @@ namespace UE::TouchEngine::D3DX12
 		FScopeLock OwnedFencesLock(&This->OwnedFencesMutex);
 		if (const TSharedRef<FOwnedFenceData>* Owned = This->OwnedFences.Find(Handle))
 		{
-			Owned->Get().UpdateTouchUsage(Event);
-			if (Owned->Get().IsReadyForReuse())
+			if (Owned->Get().UpdateTouchUsage(Event))
 			{
 				FScopeLock Lock(&This->ReadyForUsageMutex);
-				This->ReadyForUsage.Enqueue(*Owned); // If the queue is full, this item will not be enqueued and will end up being destroyed
+				This->ReadyForUsage.Enqueue(*Owned);
 			}
 			if (Event == TEObjectEventRelease)
 			{
