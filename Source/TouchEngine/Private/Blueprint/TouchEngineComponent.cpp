@@ -541,7 +541,7 @@ void UTouchEngineComponentBase::PostLoad()
 #endif
 
 	// Prevents false warnings during cooking which arise from the creation of async tasks that end up calling FTouchEngine::GetSupportedPixelFormat
-	if (GIsCookerLoadingPackage)
+	if (UE::GetIsCookerLoadingPackage())
 	{
 		return;
 	}

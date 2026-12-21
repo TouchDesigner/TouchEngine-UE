@@ -150,7 +150,7 @@ void UTouchEngineInfo::LogTouchEngineWarning(UE::TouchEngine::FTouchErrorLog::EE
 {
 	if (!Engine->TouchResources.ErrorLog)
 	{
-		UE_LOG(LogTouchEngine, Warning, TEXT("UTouchEngineInfo warning (no error log) - [%d] Variable '%s' FunctionName '%s': %s"), ErrorType, *VarName, *FunctionName.ToString(), *AdditionalDescription);
+		UE_LOG(LogTouchEngine, Warning, TEXT("UTouchEngineInfo warning (no error log) - [%d] Variable '%s' FunctionName '%s': %s"), static_cast<int32>(ErrorType), *VarName, *FunctionName.ToString(), *AdditionalDescription);
 		return;
 	}
 	
@@ -172,7 +172,7 @@ void UTouchEngineInfo::LogTouchEngineError(UE::TouchEngine::FTouchErrorLog::EErr
 {
 	if (!Engine->TouchResources.ErrorLog)
 	{
-		UE_LOG(LogTouchEngine, Error, TEXT("UTouchEngineInfo error (no error log) - [%d] Variable '%s' FunctionName '%s': %s"), ErrorType, *VarName, *FunctionName.ToString(), *AdditionalDescription);
+		UE_LOG(LogTouchEngine, Error, TEXT("UTouchEngineInfo error (no error log) - [%d] Variable '%s' FunctionName '%s': %s"), static_cast<int32>(ErrorType), *VarName, *FunctionName.ToString(), *AdditionalDescription);
 		return;
 	}
 	

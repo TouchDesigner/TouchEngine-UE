@@ -1083,9 +1083,9 @@ void FTouchEngineDynamicVariableStruct::ExportArrayValues(FString& OutStr, const
 	check(InnerPropertyCDO);
 
 	// we cannot use the CDO as we need to set the inner property
-	FArrayProperty ArrayProperty(nullptr, ArrayPropertyCDO->NamePrivate, ArrayPropertyCDO->GetFlags());
+	FArrayProperty ArrayProperty(nullptr, ArrayPropertyCDO->NamePrivate);
 	// The InnerProperty must be created on the heap as this is deleted in the destructor FArrayProperty::~FArrayProperty
-	TProperty* InnerProperty = new TProperty(nullptr, InnerPropertyCDO->NamePrivate, InnerPropertyCDO->GetFlags());
+	TProperty* InnerProperty = new TProperty(nullptr, InnerPropertyCDO->NamePrivate);
 	ArrayProperty.AddCppProperty(InnerProperty); // needed for FScriptArrayHelper
 	FScriptArrayHelper ArrayHelper(&ArrayProperty, &InArray);
 
@@ -1189,9 +1189,9 @@ const TCHAR* FTouchEngineDynamicVariableStruct::ImportArrayValues(const TCHAR* B
 	check(InnerPropertyCDO);
 
 	// we cannot use the CDO as we need to set the inner property
-	FArrayProperty ArrayProperty(nullptr, ArrayPropertyCDO->NamePrivate, ArrayPropertyCDO->GetFlags());
+	FArrayProperty ArrayProperty(nullptr, ArrayPropertyCDO->NamePrivate);
 	// The InnerProperty must be created on the heap as this is deleted in the destructor FArrayProperty::~FArrayProperty
-	TProperty* InnerProperty = new TProperty(nullptr, InnerPropertyCDO->NamePrivate, InnerPropertyCDO->GetFlags());
+	TProperty* InnerProperty = new TProperty(nullptr, InnerPropertyCDO->NamePrivate);
 	ArrayProperty.AddCppProperty(InnerProperty); // needed for FScriptArrayHelper
 	FScriptArrayHelper ArrayHelper(&ArrayProperty, &OutArray);
 	Buffer = ArrayProperty.ImportTextInnerItem(Buffer, InnerProperty, ArrayHelper.GetRawPtr(0), PortFlags, nullptr, &ArrayHelper, ErrorText);
@@ -1309,7 +1309,7 @@ const TCHAR* FTouchEngineDynamicVariableStruct::ImportAndSetUObject(const TCHAR*
 {
 	const FObjectProperty* PropertyCDO = GetDefault<FObjectProperty>();
 
-	FObjectProperty PtrProperty(nullptr, PropertyCDO->NamePrivate, PropertyCDO->GetFlags());
+	FObjectProperty PtrProperty(nullptr, PropertyCDO->NamePrivate);
 	PtrProperty.SetPropertyClass(TValue::StaticClass());
 	Buffer = PtrProperty.ImportText_Direct(Buffer, &OutValue, nullptr, PortFlags, ErrorText);
 	if (Buffer)

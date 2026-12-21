@@ -20,6 +20,8 @@
 #include "TouchEngine/TEResult.h"
 #include "Async/Future.h"
 
+#include "CookFrameData.generated.h"
+
 UENUM(BlueprintType)
 enum class ECookFrameResult : uint8
 {

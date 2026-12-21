@@ -202,7 +202,9 @@ namespace UE::TouchEngine::D3DX12
 				{
 					RHICmdList.EnqueueLambda([NativeFence = NativeFence, WaitValue = This->GetTETextureTransferBackToUE().WaitValue](FRHICommandListImmediate& RHICommandList)
 					{
-						GetID3D12DynamicRHI()->RHIWaitManualFence(RHICommandList, NativeFence.Get(), WaitValue);
+						// The fence is signalled by TouchEngine (another process), not by an Unreal CPU-side submit,
+						// so there is nothing to gate submission on: pass nullptr for bHasSignalled (UE 5.9+).
+						GetID3D12DynamicRHI()->RHIWaitManualFence(RHICommandList, NativeFence.Get(), WaitValue, nullptr);
 					});
 				}
 			}

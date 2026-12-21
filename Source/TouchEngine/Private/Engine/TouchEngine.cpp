@@ -89,7 +89,7 @@ namespace UE::TouchEngine
 		EmplaceLoadPromiseIfSet_GameThread(FTouchLoadResult::MakeFailure(TEXT("New load started")));
 		
 		// Legacy? Not sure why this is needed.
-		if (GIsCookerLoadingPackage)
+		if (UE::GetIsCookerLoadingPackage())
 		{
 			return MakeFulfilledPromise<FTouchLoadResult>(FTouchLoadResult::MakeFailure(TEXT("Loading .tox files is not allowed while GIsCookerLoadingPackage is set."))).GetFuture();
 		}
