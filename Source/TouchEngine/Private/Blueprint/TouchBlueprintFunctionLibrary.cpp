@@ -876,8 +876,28 @@ bool UTouchBlueprintFunctionLibrary::GetStringByName(UTouchEngineComponentBase* 
 
 bool UTouchBlueprintFunctionLibrary::GetFloatByName(UTouchEngineComponentBase* Target, const FString VarName, float& Value, int64& FrameLastUpdated, const FString Prefix)
 {
+	Value = {};
+	FrameLastUpdated = -1;
+
+	const FTouchEngineDynamicVariableStruct* DynVar = TryGetDynamicVariable(Target, VarName, Prefix);
+	if (!DynVar)
+	{
+		return false; // TryGetDynamicVariable already reported why
+	}
+	// Single-value outputs are stored as a scalar (bIsArray is false), which the array getter below rejects
+	if (DynVar->VarType == EVarType::Double && !DynVar->bIsArray)
+	{
+		FrameLastUpdated = DynVar->FrameLastUpdated;
+		if (FrameLastUpdated > 0 && DynVar->Value)
+		{
+			Value = static_cast<float>(DynVar->GetValueAsDouble());
+			return true;
+		}
+		return false;
+	}
+
 	TArray<float> FloatArray;
-	if (GetFloatArrayByName(Target, VarName, FloatArray, FrameLastUpdated, Prefix)) //todo If the current variable is not an array, this would return false. Is that what we want?
+	if (GetFloatArrayByName(Target, VarName, FloatArray, FrameLastUpdated, Prefix))
 	{
 		if (FloatArray.IsValidIndex(0))
 		{
@@ -1117,7 +1137,7 @@ bool UTouchBlueprintFunctionLibrary::GetTextureInputLatestByName(UTouchEngineCom
 	const FTouchEngineDynamicVariableStruct* DynVar = TryGetDynamicVariable(Target, VarName, Prefix);
 	if (DynVar)
 	{
-		if (DynVar->VarType == EVarType::Bool)
+		if (DynVar->VarType == EVarType::Texture)
 		{
 			FrameLastUpdated = DynVar->FrameLastUpdated;
 			if (FrameLastUpdated > 0 && DynVar->Value)

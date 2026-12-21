@@ -153,6 +153,10 @@ namespace UE::TouchEngine::D3DX12
 			)
 		}
 
+		// TouchEngine duplicates NT handles (see TED3DSharedTextureCreate in TED3D.h), so ours must be closed on both paths.
+		// Leaving it open leaks one handle per export and keeps the GPU resource alive.
+		CloseHandle(SharingHandle);
+
 		if (!SharedTexture)
 		{
 			UE_LOG(LogTouchEngineD3D12RHI, Error, TEXT("TED3DSharedTextureCreate failed"));
@@ -164,7 +168,6 @@ namespace UE::TouchEngine::D3DX12
 
 		{
 			DECLARE_SCOPE_CYCLE_COUNTER(TEXT("      I.B.1.v [GT] Cook Frame - D3D12::ShareTexture - TED3DSharedTextureSetCallback"), STAT_TE_I_B_1_u_D3D, STATGROUP_TouchEngine);
-			ResourceSharingHandle_RenderThread = SharingHandle;
 			SetTouchRepresentation_RenderThread(MoveTemp(TouchRepresentation),
 				[this](const TouchObject<TETexture>& Texture)
 				{

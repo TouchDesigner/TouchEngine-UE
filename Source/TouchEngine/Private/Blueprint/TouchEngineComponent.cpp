@@ -676,11 +676,11 @@ static void SkipWhitespace(const TCHAR*& Str)
 }
 static const TCHAR* ParseUntilNextChar(const TCHAR* Str, const TCHAR& ExpectedChar, FFeedbackContext* Warn, const FString& Name, bool SkipChar)
 {
-	while (Str && *Str != ExpectedChar) //FChar::IsWhitespace(*Str))
+	while (Str && *Str && *Str != ExpectedChar) // stop at the terminator, or a malformed paste reads past the end of the buffer
 	{
 		Str++;
 	}
-	if (!Str)
+	if (!Str || !*Str)
 	{
 		Warn->Logf(ELogVerbosity::Warning, TEXT("%s: Unexpected end-of-stream."), *Name);
 		return nullptr; // Parse error

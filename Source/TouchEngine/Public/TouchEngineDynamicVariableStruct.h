@@ -1068,7 +1068,7 @@ void FTouchEngineDynamicVariableStruct::ExportArrayValuesWithDefaults(FString& O
 				HasValues.Add(OptionalValue.IsSet());
 				Values.Add(OptionalValue.Get(TValue{}));
 			}
-			ExportArrayValues<FBoolProperty>(ExportedValue.UIMinHasValue, HasValues, PortFlags);
+			ExportArrayValues<FBoolProperty>(ExportedValue.UIMaxHasValue, HasValues, PortFlags);
 			ExportArrayValues<TProperty>(ExportedValue.UIMaxValue, Values, PortFlags);
 		}
 	}

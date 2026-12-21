@@ -98,6 +98,14 @@ namespace UE::TouchEngine
 		{
 			TouchResources.ErrorLog = MakeShared<FTouchErrorLog>(TWeakObjectPtr<UTouchEngineComponentBase>(Component));
 		}
+		// TouchEngine.dll is delay-loaded: without this check, the first TE call below crashes the process instead of reporting an error.
+		if (!ITouchEngineModule::Get().IsTouchEngineLibInitialized())
+		{
+			const FString ErrMessage(TEXT("The TouchEngine library (TouchEngine.dll) could not be loaded. See the log for the path that was tried."));
+			TouchResources.ErrorLog->AddError(ErrMessage);
+			LoadState_GameThread = ELoadState::FailedToLoad;
+			return MakeFulfilledPromise<FTouchLoadResult>(FTouchLoadResult::MakeFailure(ErrMessage)).GetFuture();
+		}
 		if (InToxPath.IsEmpty())
 		{
 			const FString ErrMessage(TEXT("Invalid .tox file path. The path is empty"));
@@ -137,8 +145,17 @@ namespace UE::TouchEngine
 		
 		if (TouchResources.TouchEngineInstance)
 		{
-			LoadState_GameThread = ELoadState::Unloading;
-			TEInstanceUnload(TouchResources.TouchEngineInstance);
+			// TE only sends TEEventInstanceDidUnload when there was something to unload. When nothing is loaded (for example
+			// after a load timed out and was already unloaded), waiting for that event would leave us in Unloading forever.
+			if (TEInstanceHasFile(TouchResources.TouchEngineInstance) && TEInstanceUnload(TouchResources.TouchEngineInstance) == TEResultSuccess)
+			{
+				LoadState_GameThread = ELoadState::Unloading; // OnInstancedUnloaded_AnyThread completes the unload on the game thread, after this returns
+			}
+			else
+			{
+				// Same as OnInstancedUnloaded_AnyThread, without waiting for an event that will not come
+				LoadState_GameThread = LoadState_GameThread == ELoadState::FailedToLoad ? LoadState_GameThread : ELoadState::Unloaded;
+			}
 		}
 		else
 		{
@@ -306,7 +323,7 @@ namespace UE::TouchEngine
 	{
 		if (ensureMsgf(TouchResources.ResourceProvider, TEXT("ImportedTexturePoolSize can only be set after the engine is started.")))
 		{
-			TouchResources.ResourceProvider->SetExportedTexturePoolSize(ImportedTexturePoolSize);
+			TouchResources.ResourceProvider->SetImportedTexturePoolSize(ImportedTexturePoolSize);
 			return true;
 		}
 		return false;
@@ -379,6 +396,11 @@ namespace UE::TouchEngine
 						Lock.Unlock();
 						// if TEInstanceUnload is successful, TouchEventCallback_AnyThread will end up being called with event TEEventInstanceDidLoad and result TEResultCancelled
 						const TEResult UnloadResult = TEInstanceUnload(SharedThis->TouchResources.TouchEngineInstance);
+						if (UnloadResult != TEResultSuccess)
+						{
+							// No TE event will follow, so fail the load here or it would wait forever
+							SharedThis->EmplaceLoadPromiseIfSet_GameThread(FTouchLoadResult::MakeFailure(FString::Printf(TEXT("Tox file '%s' timed-out after %f s"), *InToxPath, TimeoutInSeconds)));
+						}
 					}
 				}
 			});
@@ -449,9 +471,11 @@ namespace UE::TouchEngine
 			{
 				return false;
 			}
-
-			TouchResources.ResourceProvider->ConfigureInstance(TouchResources.TouchEngineInstance);
 		}
+
+		// Done on every load, not only when the instance is created: SharedCleanUp clears the provider's saved instance
+		// when a tox is unloaded, and reloading on the same instance would otherwise validate against a null instance.
+		TouchResources.ResourceProvider->ConfigureInstance(TouchResources.TouchEngineInstance);
 
 		const bool bLoadTox = !InToxPath.IsEmpty();
 		const auto PathAnsiString = StringCast<ANSICHAR>(*InToxPath);
@@ -691,6 +715,12 @@ namespace UE::TouchEngine
 		{
 			if (const TSharedPtr<FTouchEngine> ThisPin = WeakThis.Pin())
 			{
+				// A late event from an earlier unload (for example the one started by a load timeout) can arrive after a new
+				// load has started. Acting on it would restart that load through ResumeLoadAfterUnload_GameThread.
+				if (ThisPin->LoadState_GameThread == ELoadState::Loading)
+				{
+					return;
+				}
 				// We want to keep the failed to load state to avoid automatically reloading the Tox file
 				ThisPin->LoadState_GameThread = ThisPin->LoadState_GameThread == ELoadState::FailedToLoad ? ThisPin->LoadState_GameThread : ELoadState::Unloaded;
 				ThisPin->ResumeLoadAfterUnload_GameThread();

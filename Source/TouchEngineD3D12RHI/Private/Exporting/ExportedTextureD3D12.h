@@ -36,8 +36,6 @@ namespace UE::TouchEngine::D3DX12
 	private:
 		TWeakPtr<FTouchTextureExporterD3D12> WeakExporter;
 		
-		/** Handle to the shared resource */
-		void* ResourceSharingHandle_RenderThread = nullptr;
 		/** The Fence signalled when the copy is completed */
 		TSharedRef<FTouchFenceCache::FFenceData> CopyCompletedFence;
 		

@@ -205,7 +205,7 @@ bool FTouchEngineDATLine::operator==(const FTouchEngineDATLine& Other) const
 	}
 	for (int i = 0; i < LineData.Num(); ++i)
 	{
-		if (LineData[i] != LineData[i])
+		if (LineData[i] != Other.LineData[i])
 		{
 			return false;
 		}
@@ -273,7 +273,7 @@ bool FTouchEngineDATData::IsValid() const
 	const int32 Length = Data[0].LineData.Num();
 	for (int i = 1; i < Data.Num(); ++i)
 	{
-		if (Length != Data[1].LineData.Num())
+		if (Length != Data[i].LineData.Num())
 		{
 			return false;
 		}

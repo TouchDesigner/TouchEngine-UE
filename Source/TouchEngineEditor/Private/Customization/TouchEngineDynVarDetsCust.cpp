@@ -23,6 +23,7 @@
 #include "IPropertyUtilities.h"
 #include "PropertyCustomizationHelpers.h"
 #include "PropertyHandle.h"
+#include "ScopedTransaction.h"
 #include "TouchEngineEditorLog.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
@@ -119,6 +120,7 @@ FTouchEngineDynamicVariableContainer* FTouchEngineDynamicVariableStructDetailsCu
 
 bool FTouchEngineDynamicVariableStructDetailsCustomization::GetDynamicVariableByIdentifier(const FString& Identifier, FTouchEngineDynamicVariableStruct*& DynVar, TSharedPtr<IPropertyHandle>& VarHandle) const
 {
+	DynVar = nullptr; // Callers declare it uninitialized and some read it when this returns false
 	FTouchEngineDynamicVariableContainer* DynVars = GetDynamicVariables();
 	if (ensure(DynVars) && TouchEngineComponent.IsValid())
 	{
@@ -747,9 +749,10 @@ IDetailGroup& FTouchEngineDynamicVariableStructDetailsCustomization::GenerateCol
 				{
 					FTouchEngineDynamicVariableStruct* DynVar;
 					TSharedPtr<IPropertyHandle> DynVarHandle;
-					if (GetDynamicVariableByIdentifierWeak(ThisWeak, Identifier, DynVar, DynVarHandle))
+					if (const TSharedPtr<FTouchEngineDynamicVariableStructDetailsCustomization> SharedThis = GetDynamicVariableByIdentifierWeak(ThisWeak, Identifier, DynVar, DynVarHandle))
 					{
-						DynVar->SetValue(OriginalColor);
+						// Same path as OnColorCommitted, so TouchEngine also gets the original color back and not only the panel
+						DynVar->HandleValueChanged(OriginalColor, SharedThis->TouchEngineComponent->EngineInfo);
 					}
 				});
 				PickerArgs.OnColorPickerWindowClosed = FOnWindowClosed::CreateLambda([ThisWeak, Identifier, InitialColor, bPreviousIniSRGBEnabled](const TSharedRef<SWindow>& Window)
@@ -833,6 +836,13 @@ bool FTouchEngineDynamicVariableStructDetailsCustomization::OnShouldFilterTextur
 	// Don't filter in case the SubSystem doesn't exist.
 	
 	if (!TESubsystem)
+	{
+		return false;
+	}
+
+	// Only check textures that are already loaded: GetAsset() below would otherwise load every texture in the project
+	// when the picker opens. Unsupported textures that aren't loaded yet stay listed and are reported when exported.
+	if (!AssetData.IsAssetLoaded())
 	{
 		return false;
 	}
@@ -1017,6 +1027,8 @@ void FTouchEngineDynamicVariableStructDetailsCustomization::HandleChecked(ECheck
 	TSharedPtr<IPropertyHandle> DynVarHandle;
 	if (GetDynamicVariableByIdentifier(Identifier, DynVar, DynVarHandle))
 	{
+		// Without a transaction, the change marks the asset dirty but Ctrl+Z undoes the previous unrelated edit instead
+		const FScopedTransaction Transaction(FText::Format(LOCTEXT("SetBoolProperty", "Edit {0}"), FText::FromString(DynVar->VarLabel)));
 		DynVarHandle->NotifyPreChange();
 
 		const FTouchEngineDynamicVariableStruct OldValue = *DynVar;
@@ -1034,6 +1046,13 @@ void FTouchEngineDynamicVariableStructDetailsCustomization::HandleTextBoxTextCom
 	TSharedPtr<IPropertyHandle> DynVarHandle;
 	if (GetDynamicVariableByIdentifier(Identifier, DynVar, DynVarHandle))
 	{
+		// The text box also commits when it loses focus: don't record an edit when nothing changed
+		if (NewText.ToString() == DynVar->GetValueAsString())
+		{
+			return;
+		}
+		// Without a transaction, the change marks the asset dirty but Ctrl+Z undoes the previous unrelated edit instead
+		const FScopedTransaction Transaction(FText::Format(LOCTEXT("SetStringProperty", "Edit {0}"), FText::FromString(DynVar->VarLabel)));
 		DynVarHandle->NotifyPreChange();
 
 		const FTouchEngineDynamicVariableStruct OldValue = *DynVar;

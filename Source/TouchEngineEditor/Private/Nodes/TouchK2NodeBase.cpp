@@ -151,7 +151,8 @@ bool UTouchK2NodeBase::IsPinCategoryValidInternal(const UEdGraphPin* InPin, cons
 	}
 	if (InPinCategory == UEdGraphSchema_K2::PC_Object)
 	{
-		if (Cast<UClass>(InPin->PinType.PinSubCategoryObject.Get())->IsChildOf<UTexture>() || UTexture::StaticClass()->IsChildOf(Cast<UClass>(InPin->PinType.PinSubCategoryObject.Get())))
+		const UClass* PinClass = Cast<UClass>(InPin->PinType.PinSubCategoryObject.Get()); // null if the class was deleted or unloaded
+		if (PinClass && (PinClass->IsChildOf<UTexture>() || UTexture::StaticClass()->IsChildOf(PinClass)))
 		{
 			return true;
 		}

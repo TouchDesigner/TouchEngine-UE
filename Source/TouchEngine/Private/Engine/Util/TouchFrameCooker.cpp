@@ -53,7 +53,7 @@ namespace UE::TouchEngine
 		const bool bIsInDestructor = TouchEngineInstance.get() == nullptr;
 		if (bIsInDestructor)
 		{
-			return MakeFulfilledPromise<FCookFrameResult>(FCookFrameResult::FromCookFrameRequest(CookFrameRequest, ECookFrameResult::BadRequest, TEResultBadUsage)).GetFuture();
+			return MakeFulfilledPromise<FCookFrameResult>(FCookFrameResult::FromCookFrameRequest(CookFrameRequest, ECookFrameResult::BadRequest, FrameLastUpdated)).GetFuture();
 		}
 		
 		FPendingFrameCook PendingCook { MoveTemp(CookFrameRequest) };
@@ -113,6 +113,7 @@ namespace UE::TouchEngine
 			{
 				FrameLastUpdated = InProgressCookResult->FrameData.FrameID;
 			}
+			InProgressCookResult->FrameLastUpdated = FrameLastUpdated; // Same as the other result paths: the last frame that cooked successfully
 			if (InProgressCookResult->Result == ECookFrameResult::Count) // The default Value is Count, so if it has been changed, we keep the overriden value 
 			{
 				InProgressCookResult->Result = CookResult;
@@ -182,7 +183,7 @@ namespace UE::TouchEngine
 	bool FTouchFrameCooker::CheckIfCookTimedOut_GameThread(double CookTimeoutInSeconds)
 	{
 		FScopeLock Lock(&PendingFrameMutex);
-		if (InProgressFrameCook && (FDateTime::Now() - InProgressFrameCook->JobCreationTime).GetTotalSeconds() >= CookTimeoutInSeconds) // we check if the frame Timed-out
+		if (InProgressFrameCook && (FDateTime::Now() - InProgressFrameCook->JobStartTime).GetTotalSeconds() >= CookTimeoutInSeconds) // we check if the frame Timed-out
 		{
 			const int64 FrameID = InProgressFrameCook->FrameData.FrameID;
 			CancelCurrentFrame_GameThread(FrameID, ECookFrameResult::TouchEngineCookTimeout);
@@ -286,6 +287,7 @@ namespace UE::TouchEngine
 		
 		DECLARE_SCOPE_CYCLE_COUNTER(TEXT("  I.B [GT] Cook Frame"), STAT_TE_I_B, STATGROUP_TouchEngine);
 		FPendingFrameCook CookRequest = PendingCookQueue.Pop();
+		CookRequest.JobStartTime = FDateTime::Now(); // The time spent queued behind earlier cooks doesn't count towards the timeout
 
 		UE_LOG(LogTouchEngine, Log, TEXT("  --------- [FTouchFrameCooker::ExecuteCurrentCookFrame[%s]] Executing the cook for the frame %lld [Requested during frame %lld, Queue: %d cooks waiting] ---------"),
 		       *GetCurrentThreadStr(), CookRequest.FrameData.FrameID, GetNextFrameID() - 1, PendingCookQueue.Num())
