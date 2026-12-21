@@ -10,9 +10,9 @@ The common issue is with missing dependencies for the project to compile. When s
 
 One of the popup dialog you might encounter, or something similar.
 
-Unreal usually points which version and which tool you are missing. Those should includes (and are not limited to): Visual Studio Build Tools 2022, .Net Framework, .Net Core Runtime... etc.
+Unreal usually points which version and which tool you are missing. Those should includes (and are not limited to): Visual Studio Build Tools (2026 recommended, or 2022 17.14 or newer for Unreal Engine 5.9), .Net Framework, .Net Core Runtime... etc.
 
-The most common one that users might be missing are the Visual Studio Build Tools, available here: [https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022)
+The most common one that users might be missing are the Visual Studio Build Tools, available here: [https://visualstudio.microsoft.com/downloads/](https://visualstudio.microsoft.com/downloads/)
 
 If you proceed but it fails, you can have a look at the log. It is likely that the cause of the error will be mentioned and a quick search on your favorite search engine should give you clues. You should find the logs in your project folder `./Saved/Logs`. If they are not here, you might find them in your user `AppData/Local/UnrealBuildTool` directory.
 

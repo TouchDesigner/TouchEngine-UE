@@ -2,9 +2,9 @@
 
 ## TouchEngine Plugin for Unreal Engine
 
-* **Current Unreal Engine version:** `5.7.x`
-* **Current TouchEngine version:** `2025.31760+`
-* **Current Plugin version:** `1.7.0`
+* **Current Unreal Engine version:** `5.9.x`
+* **Current TouchEngine version:** `2025.33550+`
+* **Current Plugin version:** `1.9.0`
 * **Supported platform:** Windows (Win64)
 * **Supported RHI:** DirectX 12 only. Vulkan support has been dropped, and DirectX 11 is not supported.
 
