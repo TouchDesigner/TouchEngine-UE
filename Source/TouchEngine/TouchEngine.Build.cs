@@ -123,7 +123,5 @@ public class TouchEngine : ModuleRules
 				}
 			);
 		}
-		// Note: Dev build-only. To be excluded for release build.
-        OptimizeCode = CodeOptimization.Never;
     }
 }

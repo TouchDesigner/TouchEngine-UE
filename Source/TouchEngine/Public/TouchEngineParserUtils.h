@@ -78,7 +78,11 @@ private:
 		{
 			return TEInstanceLinkGetDoubleValue(instance, identifier, which, value, count);
 		}
-		return TEResultBadUsage;
+		else
+		{
+			// In an else branch so it is discarded for int and double: a trailing return is unreachable code there, an error (C4702) in optimized builds
+			return TEResultBadUsage;
+		}
 	}
 	
 	template <typename T>

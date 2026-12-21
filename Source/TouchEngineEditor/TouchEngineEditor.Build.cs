@@ -91,8 +91,5 @@ public class TouchEngineEditor : ModuleRules
         //AddEngineThirdPartyPrivateStaticDependencies(Target, "DX11");
         AddEngineThirdPartyPrivateStaticDependencies(Target, "DX12");
         AddEngineThirdPartyPrivateStaticDependencies(Target, "NVAftermath");
-
-        // Note: Dev build-only. To be excluded for release build.
-        OptimizeCode = CodeOptimization.Never;
     }
 }
