@@ -25,6 +25,7 @@
 #include "Customization/ToxAssetCustomization.h"
 #include "Factory/ToxAssetFactoryNew.h"
 #include "Framework/Notifications/NotificationManager.h"
+#include "Misc/App.h"
 #include "Modules/ModuleManager.h"
 #include "Widgets/Notifications/SNotificationList.h"
 
@@ -40,45 +41,51 @@ void FTouchEngineEditorModule::StartupModule()
 	
 	RegisterAssetActions();
 
-	if (GDynamicRHI->GetInterfaceType() == ERHIInterfaceType::Vulkan) // todo: For UE 5.6, Vulkan Textures are not supported
+	// TouchEngine only supports DirectX 12: tell the user right away instead of only when a .tox fails to load
+	FDelayedAutoRegisterHelper(EDelayedRegisterRunPhase::EndOfEngineInit,[]
 	{
-		FDelayedAutoRegisterHelper(EDelayedRegisterRunPhase::EndOfEngineInit,[]
+		// No warning for commandlets or the null RHI (cooking, -nullrhi): nothing renders there
+		if (IsRunningCommandlet() || !FApp::CanEverRender() || !GDynamicRHI || GDynamicRHI->GetInterfaceType() == ERHIInterfaceType::D3D12)
 		{
-			// Create and display a notification about the tile set being modified
-			struct FNotificationHolder
+			return;
+		}
+
+		struct FNotificationHolder
+		{
+			TWeakPtr<SNotificationItem> Notification;
+		};
+		TSharedRef<FNotificationHolder> NotificationHolder = MakeShared<FNotificationHolder>();
+
+		const FText NotificationText = FText::Format(
+			LOCTEXT("TouchEngineRequiresDX12", "TouchEngine requires DirectX 12, but the editor is running on {0}: .tox files will not load. Set Default RHI to DirectX 12 in Project Settings > Platforms > Windows, then restart the editor."),
+			FText::FromString(GDynamicRHI->GetName()));
+		UE_LOG(LogTouchEngineEditor, Warning, TEXT("%s"), *NotificationText.ToString());
+
+		FNotificationInfo Info(NotificationText);
+		Info.ExpireDuration = 20.0f;
+		Info.FadeInDuration = 1.0f;
+		Info.FadeOutDuration = 1.0f;
+		Info.bFireAndForget = true;
+		Info.bUseSuccessFailIcons = true;
+		Info.Image = FAppStyle::GetBrush(TEXT("MessageLog.Warning"));
+		Info.ButtonDetails.Add(FNotificationButtonInfo(
+			LOCTEXT("NotificationDismiss", "Dismiss"),
+			LOCTEXT("NotificationDismissToolTip", "Dismiss this notification."),
+			FSimpleDelegate::CreateLambda([NotificationHolder]()
 			{
-				TWeakPtr<SNotificationItem> Notification;
-			};
-			TSharedRef<FNotificationHolder> NotificationHolder = MakeShared<FNotificationHolder>();
-			
-			const FText NotificationText = LOCTEXT("VulkanTexturesNotSupported", "Importing and Exporting Textures is not supported on Vulkan for UE 5.6.");
-			FNotificationInfo Info(NotificationText);
-			Info.ExpireDuration = 20.0f;
-			Info.FadeInDuration = 1.0f;
-			Info.FadeOutDuration = 1.0f;
-			Info.bFireAndForget = true;
-			Info.bUseSuccessFailIcons = true;
-			Info.Image = FAppStyle::GetBrush(TEXT("MessageLog.Warning"));
-			Info.ButtonDetails.Add(FNotificationButtonInfo(
-				LOCTEXT("NotificationDismiss", "Dismiss"),
-				LOCTEXT("NotificationDismissToolTip", "Dismiss this notification."), 
-				FSimpleDelegate::CreateLambda([NotificationHolder]()
+				if (const TSharedPtr<SNotificationItem> NotificationPin = NotificationHolder->Notification.Pin())
 				{
-					if (const TSharedPtr<SNotificationItem> NotificationPin = NotificationHolder->Notification.Pin())
-					{
-						NotificationPin->SetCompletionState(SNotificationItem::CS_None);
-						NotificationPin->SetFadeOutDuration(0.0f);
-						NotificationPin->Fadeout();
-					}
-				}),
-				SNotificationItem::CS_None
-			));
-			
-			const TSharedPtr<SNotificationItem> NotificationItem = FSlateNotificationManager::Get().AddNotification(Info);
-			NotificationHolder->Notification = NotificationItem;
-			
-		});
-	}
+					NotificationPin->SetCompletionState(SNotificationItem::CS_None);
+					NotificationPin->SetFadeOutDuration(0.0f);
+					NotificationPin->Fadeout();
+				}
+			}),
+			SNotificationItem::CS_None
+		));
+
+		const TSharedPtr<SNotificationItem> NotificationItem = FSlateNotificationManager::Get().AddNotification(Info);
+		NotificationHolder->Notification = NotificationItem;
+	});
 }
 
 void FTouchEngineEditorModule::ShutdownModule()

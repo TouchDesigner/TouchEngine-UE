@@ -55,49 +55,28 @@ public class TouchEngine : ModuleRules
 			PrivateDependencyModuleNames.AddRange(
 				new string[]
 				{
-					"D3D11RHI",
 					"D3D12RHI"
 				});
-			
+
 			PrivateIncludePaths.AddRange(
 				new string[] {
-					Path.Combine(EngineDir, @"Source\Runtime\Windows\D3D11RHI\Private"),
-					Path.Combine(EngineDir, @"Source\Runtime\Windows\D3D11RHI\Private\Windows"),
 					Path.Combine(EngineDir, @"Source\Runtime\D3D12RHI\Private"),
 					Path.Combine(EngineDir, @"Source\Runtime\D3D12RHI\Private\Windows")
 				});
 
-			AddEngineThirdPartyPrivateStaticDependencies(Target, "DX11");
 			AddEngineThirdPartyPrivateStaticDependencies(Target, "DX12");
-			
+
 			PublicSystemLibraries.AddRange(new string[] {
 				"DXGI.lib",
-				"d3d11.lib",
 				"d3d12.lib"
 			});
 
-			PrivateIncludePaths.Add(Path.Combine(EngineDir, "Source/Runtime/VulkanRHI/Private/Windows"));
-			
 			AddEngineThirdPartyPrivateStaticDependencies(Target, "NVAftermath");
 			if (Target.Version.MajorVersion == 5 && Target.Version.MinorVersion < 4)
 			{
 				AddEngineThirdPartyPrivateStaticDependencies(Target, "IntelMetricsDiscovery");
 			}
 			AddEngineThirdPartyPrivateStaticDependencies(Target, "IntelExtensionsFramework");
-		}
-		else if (Target.Platform == UnrealTargetPlatform.Win64
-		         || Target.Platform == UnrealTargetPlatform.Mac
-		         || Target.Platform == UnrealTargetPlatform.Linux)
-		{
-			PrivateDependencyModuleNames.AddRange(
-				new string[]
-				{
-					"VulkanRHI"
-				});
-
-			PrivateIncludePaths.Add(Path.Combine(EngineDir, "Source/Runtime/VulkanRHI/Private"));
-			
-			AddEngineThirdPartyPrivateStaticDependencies(Target, "Vulkan");
 		}
 		
 		PrivateDependencyModuleNames.AddRange(

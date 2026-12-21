@@ -63,9 +63,9 @@ The first load takes a few seconds (typically 5 to 10, depending on the hardware
 
 If loading takes longer than the component's **Tox Load Timeout** (30 seconds by default, in the advanced settings), it is cancelled and reported as failed. Raise the timeout for heavy `.tox` files.
 
-### Loading fails with "Impossible to create a ressource provider for the current RHI".
+### Loading fails with "TouchEngine requires DirectX 12".
 
-The project isn't running on DirectX 12, which TouchEngine requires. Set the default RHI to DirectX 12; see [Installation](install.md#set-directx-12-as-the-default-rhi).
+The project isn't running on DirectX 12, which TouchEngine requires. The editor also shows this warning when it starts. Set the default RHI to DirectX 12; see [Installation](install.md#set-directx-12-as-the-default-rhi).
 
 ### Loading fails and I don't know why.
 
@@ -99,7 +99,7 @@ The [Packaging](packaging.md) page lists everything to check before packaging.
 
 `.tox` files are not Unreal assets, so they must be listed in the project's **Additional Non-Asset Directories to Copy**. See [Packaging: Include your .tox files](packaging.md#2-include-your-tox-files).
 
-### Packaging is slow or fails, sometimes with a "TouchEngineVulkanRHI" error.
+### Packaging is slow or fails.
 
 - The plugin only supports DirectX 12. Uncheck the DirectX 11 and Vulkan shader formats; see [Packaging: Use DirectX 12 only](packaging.md#1-use-directx-12-only). This also avoids compiling shaders you don't need.
 - If the packaged build reports that a TouchEngine module is missing and your project is Blueprint-only, see [Packaging: Blueprint-only projects](packaging.md#3-blueprint-only-projects).

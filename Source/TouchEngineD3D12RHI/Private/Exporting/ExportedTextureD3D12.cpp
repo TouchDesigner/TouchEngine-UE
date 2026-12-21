@@ -137,7 +137,7 @@ namespace UE::TouchEngine::D3DX12
 				nullptr
 			);
 			const void* NullPointer = nullptr;
-			UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEVulkanTextureCreate(textureHandle: '%p' [UE: '%s'], type: '%d', format: '%d', width: '%d', height: '%d', origin: '%s', map: '%s', callback: '%p', info: '%p') [Thread: '%s']  =>  Returned '%p'"),
+			UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TED3DSharedTextureCreate(textureHandle: '%p' [UE: '%s'], type: '%d', format: '%d', width: '%d', height: '%d', origin: '%s', map: '%s', callback: '%p', info: '%p') [Thread: '%s']  =>  Returned '%p'"),
 				SharingHandle,
 				*DebugName,
 				TED3DHandleTypeD3D12ResourceNT,

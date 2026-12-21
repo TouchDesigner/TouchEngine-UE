@@ -423,7 +423,7 @@ namespace UE::TouchEngine
 			checkf(!TouchResources.ResourceProvider, TEXT("ResourceProvider was expected to be null if there is no running instance!"));
 			TouchResources.ResourceProvider = ITouchEngineModule::Get().CreateResourceProvider();
 			if (!OutputResultAndCheckForError_GameThread(TouchResources.ResourceProvider ? TEResultSuccess : TEResultFeatureNotSupportedBySystem,
-				FString::Printf(TEXT("Impossible to create a ressource provider for the current RHI `%s` which is not supported."), GDynamicRHI->GetName())))
+				FString::Printf(TEXT("TouchEngine requires DirectX 12, but the current RHI is `%s`. Set Default RHI to DirectX 12 in Project Settings > Platforms > Windows."), GDynamicRHI->GetName())))
 			{
 				return false;
 			}

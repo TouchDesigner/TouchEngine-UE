@@ -34,7 +34,6 @@ namespace UE::TouchEngine::D3DX12
 	class FTouchTextureExporterD3D12
 		: public FTouchTextureExporter
 	{
-		friend struct FRHICopyFromUnrealToVulkanAndSignalFence;
 	public:
 		
 		FTouchTextureExporterD3D12(TSharedRef<FTouchFenceCache> FenceCache);

@@ -6,7 +6,7 @@
 * **Current TouchEngine version:** `2025.33550+`
 * **Current Plugin version:** `1.9.0`
 * **Supported platform:** Windows (Win64)
-* **Supported RHI:** DirectX 12 only. Vulkan support has been dropped, and DirectX 11 is not supported.
+* **Supported RHI:** DirectX 12 only. DirectX 11 and Vulkan are not supported.
 
 TouchEngine for UE runs TouchDesigner components (`.tox` files) inside Unreal Engine. From Blueprints and the Details panel, you can set most custom parameters, send CHOP, DAT and TOP inputs, and read CHOP, DAT and TOP outputs.
 

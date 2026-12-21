@@ -78,8 +78,13 @@ namespace UE::TouchEngine
 
 	TSharedPtr<FTouchResourceProvider> FTouchEngineModule::CreateResourceProvider(const FString& NameOfRHI)
 	{
-		if (const FResourceProviderFactory* Factory = ResourceFactories.Find(NameOfRHI)
-			; ensure(IsTouchEngineLibInitialized()) && ensure(Factory))
+		// Plain logs rather than ensures: both cases are setup errors (a missing DLL, or a project not running on DirectX 12), not bugs
+		if (!IsTouchEngineLibInitialized())
+		{
+			UE_LOG(LogTouchEngine, Error, TEXT("The TouchEngine library (TouchEngine.dll) is not loaded."));
+			return nullptr;
+		}
+		if (const FResourceProviderFactory* Factory = ResourceFactories.Find(NameOfRHI))
 		{
 			auto OnLoadError = [](const FString& Error)
 			{
@@ -97,7 +102,8 @@ namespace UE::TouchEngine
 			return Factory->Execute(Args);
 		}
 
-		UE_LOG(LogTouchEngine, Error, TEXT("RHI %s is unsupported"), *NameOfRHI);
+		// Only the D3D12 module registers a factory
+		UE_LOG(LogTouchEngine, Error, TEXT("TouchEngine requires DirectX 12, but the current RHI is %s."), *NameOfRHI);
 		return nullptr;
 	}
 

@@ -13,7 +13,7 @@ The plugin only supports DirectX 12. In **Project Settings > Platforms > Windows
 
 ![Vulkan Targeted Shader Formats, both still checked](assets/FAQ/TouchEngineVulkanRHI_could_not_be_found_settings.png?raw=true "Vulkan Targeted Shader Formats, both still checked")
 
-This avoids "TouchEngineVulkanRHI" errors when packaging, and it saves time, because Unreal doesn't compile shaders for formats you don't use.
+The packaged game then can't fall back to DirectX 11 or Vulkan, where TouchEngine doesn't work. Packaging is also faster, because Unreal doesn't compile shaders for formats you don't use.
 
 ## 2. Include your .tox files
 

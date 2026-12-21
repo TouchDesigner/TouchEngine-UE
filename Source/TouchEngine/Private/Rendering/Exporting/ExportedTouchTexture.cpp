@@ -107,8 +107,7 @@ namespace UE::TouchEngine
 		
 		if (TouchTexture && Instance && TEInstanceHasTextureTransfer(Instance, TouchTexture)) // If this is a pre-existing texture
 		{
-			// Here we can use a regular TEInstanceGetTextureTransfer even for Vulkan because the contents of the texture can be discarded
-			// as noted https://github.com/TouchDesigner/TouchEngine-Windows#vulkan
+			// A regular TEInstanceGetTextureTransfer is enough here, because the contents of the texture can be discarded
 			TETextureTransfer.Result = TEInstanceGetTextureTransfer(Instance, TouchTexture, TETextureTransfer.Semaphore.take(), &TETextureTransfer.WaitValue); // request an ownership transfer from TE to UE, will be processed below
 			UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceGetTextureTransfer(TEInstance: '%p', texture: '%p' ['%s'], semaphore&: '%p', waitValue&: '%lld') [Thread: '%s']  =>  Returned '%s'"),
 				Instance.get(),
@@ -150,7 +149,7 @@ namespace UE::TouchEngine
 			return;
 		}
 
-		UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEVulkanTextureCallback(textureHandle: '%p' [TE: '%p', UE: '%s'], event: '%s', info: '%p') [Thread: '%s']"),
+		UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TextureCallback(textureHandle: '%p' [TE: '%p', UE: '%s'], event: '%s', info: '%p') [Thread: '%s']"),
 			Handle,
 			TouchRepresentation_RenderThread.get(),
 			*DebugName,

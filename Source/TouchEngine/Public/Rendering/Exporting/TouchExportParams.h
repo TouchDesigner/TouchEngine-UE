@@ -56,7 +56,7 @@ namespace UE::TouchEngine
 		/** Pixel format of UTexture is not supported */
 		UnsupportedPixelFormat,
 
-		/** Could not create the resource required to share with TE. Usually some DX12 / Vulkan error. */
+		/** Could not create the resource required to share with TE. Usually a DX12 error. */
 		InternalGraphicsDriverError,
 
 		/** Failed to transfer the texture to TE (TEInstanceAddTextureTransfer failed) */

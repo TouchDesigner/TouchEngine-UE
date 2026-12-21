@@ -52,7 +52,7 @@ Then [enable the plugin](#enable-the-plugin).
 
 TouchEngine only works with DirectX 12. In **Project Settings > Platforms > Windows > Targeted RHIs**, set **Default RHI** to **DirectX 12**.
 
-With DirectX 11 or Vulkan, loading a `.tox` fails with an error saying that the current RHI is not supported.
+With DirectX 11 or Vulkan, the editor shows a warning when it starts, and loading a `.tox` fails with "TouchEngine requires DirectX 12, but the current RHI is ...". The message is in the Message Log.
 
 Before you package, also remove the DirectX 11 and Vulkan shader formats. See [Packaging](packaging.md#1-use-directx-12-only).
 

@@ -20,13 +20,10 @@ public class TouchEngineEditor : ModuleRules
 			}
             );
 
-        PublicIncludePaths.Add(EngineDirectory + "/Source/Runtime/Windows/D3D11RHI/Public/");
         PublicIncludePaths.Add(EngineDirectory + "/Source/Runtime/D3D12RHI/Public/");
 
         PrivateIncludePaths.AddRange(
             new string[] {
-                EngineDirectory + "/Source/Runtime/Windows/D3D11RHI/Private/",
-                EngineDirectory + "/Source/Runtime/Windows/D3D11RHI/Private/Windows/",
                 EngineDirectory + "/Source/Runtime/D3D12RHI/Private/",
                 EngineDirectory + "/Source/Runtime/D3D12RHI/Private/Windows/"
             });
@@ -88,7 +85,6 @@ public class TouchEngineEditor : ModuleRules
 			}
         );
 
-        //AddEngineThirdPartyPrivateStaticDependencies(Target, "DX11");
         AddEngineThirdPartyPrivateStaticDependencies(Target, "DX12");
         AddEngineThirdPartyPrivateStaticDependencies(Target, "NVAftermath");
     }
