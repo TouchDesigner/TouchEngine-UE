@@ -15,6 +15,9 @@
 #include "TouchEngineModule.h"
 
 #include "Logging.h"
+
+DEFINE_LOG_CATEGORY(LogTouchEngine);
+DEFINE_LOG_CATEGORY(LogTouchEngineTECalls);
 #if WITH_EDITOR
 #include "MessageLogModule.h"
 #endif
@@ -132,7 +135,11 @@ namespace UE::TouchEngine
 	{
 		if (IsTouchEngineLibInitialized())
 		{
-			FPlatformProcess::FreeDllHandle(TouchEngineLibHandle);
+			// At exit, a TouchEngine instance can still be shutting down and call into the DLL: the process unloads it anyway
+			if (!IsEngineExitRequested())
+			{
+				FPlatformProcess::FreeDllHandle(TouchEngineLibHandle);
+			}
 			TouchEngineLibHandle = nullptr;
 		}
 	}

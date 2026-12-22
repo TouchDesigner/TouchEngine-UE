@@ -74,24 +74,6 @@ namespace UE::TouchEngine
 		
 	};
 
-	static int32 GetObjReferenceCount(UObject* Obj, TArray<UObject*>* OutReferredToObjects = nullptr) //from https://unrealcommunity.wiki/garbage-collection-~-count-references-to-any-object-2afrgp8l
-	{
-		if(!Obj || !Obj->IsValidLowLevelFast())
-		{
-			return -1;
-		}
-    
-		TArray<UObject*> ReferredToObjects;             //req outer, ignore archetype, recursive, ignore transient
-		FReferenceFinder ObjectReferenceCollector(ReferredToObjects, Obj, false, true, true, false);
-		ObjectReferenceCollector.FindReferences(Obj);
-
-		if(OutReferredToObjects)
-		{
-			OutReferredToObjects->Append(ReferredToObjects);
-		}
-		return ReferredToObjects.Num();
-	}
-
 	//todo: these functions are not reliable, there should be a better way to assess if a variable is an input/output/parameter
 	inline bool IsInputVariable(const FString& VarName) { return VarName.StartsWith("i/"); }
 	inline bool IsOutputVariable(const FString& VarName) { return VarName.StartsWith("o/"); }

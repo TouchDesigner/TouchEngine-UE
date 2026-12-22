@@ -17,5 +17,6 @@
 #include "CoreMinimal.h"
 #include "Logging/LogMacros.h"
 
-DEFINE_LOG_CATEGORY_STATIC(LogTouchEngine, Display, All)
-DEFINE_LOG_CATEGORY_STATIC(LogTouchEngineTECalls, Error, All)
+// One category shared by every file and module, so that a verbosity change (for example "log LogTouchEngine Verbose") applies everywhere.
+TOUCHENGINE_API DECLARE_LOG_CATEGORY_EXTERN(LogTouchEngine, Display, All);
+TOUCHENGINE_API DECLARE_LOG_CATEGORY_EXTERN(LogTouchEngineTECalls, Error, All);
