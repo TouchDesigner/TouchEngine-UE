@@ -11,7 +11,7 @@ class IPropertyHandle;
 class UToxAsset;
 
 /**
- * Implements a details view customization for the UFileMediaSource class.
+ * Implements a details view customization for the UToxAsset class: a file picker for the .tox path, with a warning when the file is outside the Content folder.
  */
 class FToxAssetCustomization
 	: public IDetailCustomization

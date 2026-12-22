@@ -254,8 +254,7 @@ void UTouchInputK2Node::ExpandNode(FKismetCompilerContext& CompilerContext, UEdG
 
 	if (!IsPinCategoryValid(ValuePin))
 	{
-		// pin type is not valid
-		ValuePin->BreakAllPinLinks();
+		ReportInvalidValuePin(CompilerContext, ValuePin);
 		return;
 	}
 

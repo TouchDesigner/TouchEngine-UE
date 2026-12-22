@@ -15,7 +15,8 @@
 #include "ToxAssetFactory.h"
 
 #include "ToxAsset.h"
-// #include "EditorFramework/AssetImportData.h"
+#include "Engine/Engine.h"
+#include "Engine/TouchEngineSubsystem.h"
 #include "Misc/Paths.h"
 
 DEFINE_LOG_CATEGORY(LogToxFactory);
@@ -66,16 +67,26 @@ void UToxAssetFactory::SetReimportPaths(UObject* Obj, const TArray<FString>& New
 
 EReimportResult::Type UToxAssetFactory::Reimport(UObject* Obj)
 {
-	const UToxAsset* ToxAsset = Cast<UToxAsset>(Obj);
-	if (!IsValid(ToxAsset) || !FPaths::FileExists(ToxAsset->GetAbsoluteFilePath()))
+	UToxAsset* ToxAsset = Cast<UToxAsset>(Obj);
+	if (!IsValid(ToxAsset))
 	{
 		return EReimportResult::Failed;
 	}
-	
-	// const FString Filename = ToxAsset->AssetImportData->GetFirstFilename();
-	// ToxAsset->AssetImportData->Update(Filename);
-	
-	UE_LOG(LogTemp, Warning, TEXT("REIMPORT"));
+	if (!FPaths::FileExists(ToxAsset->GetAbsoluteFilePath()))
+	{
+		UE_LOG(LogToxFactory, Warning, TEXT("Cannot reimport '%s': the file '%s' does not exist"), *ToxAsset->GetName(), *ToxAsset->GetAbsoluteFilePath());
+		return EReimportResult::Failed;
+	}
+
+	// The asset only stores the path. Reimporting reads the parameters of the .tox again: the subsystem broadcasts the result
+	// on the asset, and every component that uses it updates its variables, like the Reload Tox button does for one component.
+	UTouchEngineSubsystem* TESubsystem = GEngine ? GEngine->GetEngineSubsystem<UTouchEngineSubsystem>() : nullptr;
+	if (!TESubsystem)
+	{
+		return EReimportResult::Failed;
+	}
+	constexpr double ToxLoadTimeoutInSeconds = 30.0; // The default ToxLoadTimeout of the component
+	TESubsystem->GetOrLoadParamsFromTox(ToxAsset, ToxLoadTimeoutInSeconds, true);
 	return EReimportResult::Succeeded;
 }
 

@@ -50,14 +50,27 @@ FString UToxAsset::GetRelativeFilePath() const
 	}
 }
 
+bool UToxAsset::IsInContentFolder() const
+{
+	// Not IsRelativePath: assets saved before 1.9.0 can hold "./../../x.tox" for a file outside the Content folder
+	return !FilePath.IsEmpty() && FPaths::IsUnderDirectory(GetAbsoluteFilePath(), FPaths::ProjectContentDir());
+}
+
 void UToxAsset::SetFilePath(FString InPath)
 {
-	const FString ContentDir = FPaths::ProjectContentDir();
-	if (FPaths::MakePathRelativeTo(InPath, *ContentDir))
+	// A relative path is already relative to the Content folder: keep it. PostEditChangeProperty calls this on every edit,
+	// and MakePathRelativeTo would resolve it against the engine folder instead.
+	if (!InPath.IsEmpty() && !FPaths::IsRelative(InPath))
 	{
-		InPath = FString(TEXT("./")) + InPath;
+		// Only files inside the Content folder become relative. MakePathRelativeTo also succeeds for any folder on the same
+		// drive (giving "../.."), which would hide that the file is external and is not packaged.
+		FString RelativePath = InPath;
+		if (FPaths::IsUnderDirectory(InPath, FPaths::ProjectContentDir()) && FPaths::MakePathRelativeTo(RelativePath, *FPaths::ProjectContentDir()))
+		{
+			InPath = FString(TEXT("./")) + RelativePath;
+		}
+		// Else this is an External Tox (i.e. located outside the Content folder): keep the absolute path
 	}
-	// Else this is an External Tox (i.e. located outside the Content folder)
 
 	FilePath = InPath;
 	

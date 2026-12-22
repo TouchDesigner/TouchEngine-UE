@@ -52,6 +52,12 @@ public:
 	void ValidateLegacyVariableNames(const FName InSourceVar, const FKismetCompilerContext& InCompilerContext, const FString& InNodeTypePrefix) const;
 
 protected:
+	/**
+	 * Called from ExpandNode when the Value pin is unconnected or of an unsupported type. Reports a compile error that names the problem
+	 * and disconnects the node, instead of leaving it in the execution chain, where the compiler only says "Unexpected node type".
+	 */
+	void ReportInvalidValuePin(FKismetCompilerContext& CompilerContext, UEdGraphPin* ValuePin);
+
 	/** Common pin names used among the TouchEngine nodes */
 	struct FPinNames
 	{

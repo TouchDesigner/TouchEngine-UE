@@ -142,12 +142,12 @@ EVisibility FToxAssetCustomization::HandleFilePathWarningIconVisibility() const
 		return EVisibility::Hidden;
 	}
 
-	// Relative Paths - these are guaranteed to be inside the Content folder always
+	// Inside the Content folder. Not IsRelativePath: older assets can hold "./../.." for an external file on the same drive.
 	if (const UToxAsset* ToxAsset = ToxAssetWeakPtr.Get())
 	{
-		if (ToxAsset->IsRelativePath())
+		if (ToxAsset->IsInContentFolder())
 		{
-			return EVisibility::Hidden; 
+			return EVisibility::Hidden;
 		}
 	}
 

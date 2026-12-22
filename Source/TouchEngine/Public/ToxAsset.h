@@ -36,6 +36,8 @@ class TOUCHENGINE_API UToxAsset : public UObject
 
 public:
 	bool IsRelativePath() const;
+	/** @return Whether the .tox file is inside the project's Content folder. Files outside it are not packaged. */
+	bool IsInContentFolder() const;
 	UFUNCTION(BlueprintGetter, BlueprintPure, Category = ImportSettings)
 	FString GetAbsoluteFilePath() const;
 	UFUNCTION(BlueprintGetter, BlueprintPure, Category = ImportSettings)
@@ -47,7 +49,7 @@ public:
 private:
 	/*
 	 * File path to the tox file.
-	* This is relative to the project directory for Tox files located within the project's Content folder
+	* This is relative to the project's Content folder for Tox files located within it
 	* For external Tox files (located outside the Content folder) this is an absolute path.
 	*/
 	UPROPERTY(EditAnywhere, BlueprintGetter=GetRelativeFilePath, BlueprintSetter=SetFilePath, Category = ImportSettings)

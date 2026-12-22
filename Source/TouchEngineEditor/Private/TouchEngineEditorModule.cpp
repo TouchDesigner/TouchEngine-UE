@@ -93,7 +93,6 @@ void FTouchEngineEditorModule::ShutdownModule()
 	UnregisterCustomizations();
 
 	UnregisterAssetActions();
-	return;
 }
 
 void FTouchEngineEditorModule::RegisterAssetActions()
@@ -110,7 +109,7 @@ void FTouchEngineEditorModule::RegisterAssetActions()
 
 void FTouchEngineEditorModule::UnregisterAssetActions()
 {
-	if (!FModuleManager::Get().IsModuleLoaded("AssetTools"))
+	if (!FModuleManager::Get().IsModuleLoaded("AssetTools") || !ToxAssetTypeActions.IsValid())
 	{
 		return;
 	}
@@ -133,7 +132,14 @@ void FTouchEngineEditorModule::RegisterCustomizations()
 
 void FTouchEngineEditorModule::UnregisterCustomizations()
 {
-	FPropertyEditorModule& PropertyModule = FModuleManager::LoadModuleChecked<FPropertyEditorModule>("PropertyEditor");
+	// At editor exit the property editor (or the UObject system, for StaticClass) can be gone already: don't load it again
+	if (!UObjectInitialized() || !FModuleManager::Get().IsModuleLoaded("PropertyEditor"))
+	{
+		return;
+	}
+
+	FPropertyEditorModule& PropertyModule = FModuleManager::GetModuleChecked<FPropertyEditorModule>("PropertyEditor");
+	PropertyModule.UnregisterCustomClassLayout(UTouchEngineComponentBase::StaticClass()->GetFName());
 	PropertyModule.UnregisterCustomPropertyTypeLayout(FTouchEngineDynamicVariableContainer::StaticStruct()->GetFName());
 	PropertyModule.UnregisterCustomPropertyTypeLayout(FTouchEngineIntVector4::StaticStruct()->GetFName());
 	PropertyModule.UnregisterCustomClassLayout(UToxAsset::StaticClass()->GetFName());

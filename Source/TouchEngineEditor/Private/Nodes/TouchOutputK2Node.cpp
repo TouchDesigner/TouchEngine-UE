@@ -78,8 +78,7 @@ void UTouchOutputK2Node::ExpandNode(FKismetCompilerContext& CompilerContext, UEd
 	// Check input pin type to make sure it's a supported type for TouchEngine
 	if (!IsPinCategoryValid(FindPin(FPinNames::Value)))
 	{
-		// pin type is not valid
-		FindPin(FPinNames::Value)->BreakAllPinLinks();
+		ReportInvalidValuePin(CompilerContext, FindPin(FPinNames::Value));
 		return;
 	}
 
@@ -220,7 +219,9 @@ bool UTouchOutputK2Node::IsPinCategoryValid(UEdGraphPin* Pin) const
 {
 	const FName PinCategory = Pin->PinType.PinCategory;
 
-	if (PinCategory == UEdGraphSchema_K2::PC_Float ||
+	// Float and double pins have the category PC_Real, with PC_Float or PC_Double as the sub-category
+	if (PinCategory == UEdGraphSchema_K2::PC_Real ||
+		PinCategory == UEdGraphSchema_K2::PC_Float ||
 		PinCategory == UEdGraphSchema_K2::PC_Double ||
 		PinCategory == UEdGraphSchema_K2::PC_String)
 	{
@@ -243,7 +244,7 @@ bool UTouchOutputK2Node::IsPinCategoryValid(UEdGraphPin* Pin) const
 	else if (PinCategory == UEdGraphSchema_K2::PC_Struct)
 	{
 		const UStruct* ObjectStruct = Cast<UStruct>(Pin->PinType.PinSubCategoryObject.Get());
-		if (ObjectStruct && ObjectStruct == FTouchEngineCHOP::StaticStruct() || FTouchEngineCHOP::StaticStruct()->IsChildOf(ObjectStruct))
+		if (ObjectStruct && (ObjectStruct == FTouchEngineCHOP::StaticStruct() || FTouchEngineCHOP::StaticStruct()->IsChildOf(ObjectStruct)))
 		{
 			return true;
 		}

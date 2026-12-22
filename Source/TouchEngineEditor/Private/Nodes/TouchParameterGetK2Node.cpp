@@ -69,8 +69,7 @@ void UTouchParameterGetK2Node::ExpandNode(FKismetCompilerContext& CompilerContex
 
 	if (!IsPinCategoryValid(ValuePin))
 	{
-		// pin type is not valid
-		ValuePin->BreakAllPinLinks();
+		ReportInvalidValuePin(CompilerContext, ValuePin);
 		return;
 	}
 

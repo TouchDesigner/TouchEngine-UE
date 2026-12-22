@@ -90,6 +90,21 @@ void UTouchK2NodeBase::ValidateLegacyVariableNames(const FName InSourceVar, cons
 	}
 }
 
+void UTouchK2NodeBase::ReportInvalidValuePin(FKismetCompilerContext& CompilerContext, UEdGraphPin* ValuePin)
+{
+	if (!ValuePin || ValuePin->PinType.PinCategory == UEdGraphSchema_K2::PC_Wildcard)
+	{
+		CompilerContext.MessageLog.Error(*LOCTEXT("ValuePinNotConnected", "@@: connect the Value pin, so the node knows which type of value to use.").ToString(), this);
+	}
+	else
+	{
+		CompilerContext.MessageLog.Error(*FText::Format(LOCTEXT("ValuePinUnsupported", "@@: the Value pin type '{0}' is not supported by TouchEngine."),
+			UEdGraphSchema_K2::TypeToText(ValuePin->PinType)).ToString(), this);
+	}
+
+	BreakAllNodeLinks();
+}
+
 bool UTouchK2NodeBase::IsPinCategoryValid(UEdGraphPin* Pin) const
 {
 	const FName PinCategory = Pin->PinType.PinCategory;
