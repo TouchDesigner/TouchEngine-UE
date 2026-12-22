@@ -50,6 +50,7 @@ namespace UE::TouchEngine
 		const FTouchEngineHazardPointer* HazardPointer = static_cast<FTouchEngineHazardPointer*>(Info);
 		if (HazardPointer && HazardPointer->TouchEngine.IsValid())
 		{
+			// This pin can be the last reference: UTouchEngineInfo creates FTouchEngine with a deleter that deletes it on the game thread
 			if (const TSharedPtr<FTouchEngine> TouchEnginePin = HazardPointer->TouchEngine.Pin())
 			{
 				TouchEnginePin->TouchEventCallback_AnyThread(Instance, Event, Result, StartTimeValue, StartTimeScale, EndTimeValue, EndTimeScale);
@@ -70,6 +71,7 @@ namespace UE::TouchEngine
 		const FTouchEngineHazardPointer* HazardPointer = static_cast<FTouchEngineHazardPointer*>(Info);
 		if (HazardPointer && HazardPointer->TouchEngine.IsValid())
 		{
+			// This pin can be the last reference: UTouchEngineInfo creates FTouchEngine with a deleter that deletes it on the game thread
 			if (const TSharedPtr<FTouchEngine> TouchEnginePin = HazardPointer->TouchEngine.Pin())
 			{
 				TouchEnginePin->LinkValue_AnyThread(Instance, Event, Identifier);
@@ -86,9 +88,40 @@ namespace UE::TouchEngine
 	TFuture<FTouchLoadResult> FTouchEngine::LoadTox_GameThread(const FString& InToxPath, UTouchEngineComponentBase* Component, double TimeoutInSeconds)
 	{
 		check(IsInGameThread());
-		EmplaceLoadPromiseIfSet_GameThread(FTouchLoadResult::MakeFailure(TEXT("New load started")));
 		
-		// Legacy? Not sure why this is needed.
+		// TouchEngine is loading: configuring it again now would mix the two loads, as its events do not say which load they are for
+		if (LoadState_GameThread == ELoadState::Loading)
+		{
+			TOptional<TPromise<FTouchLoadResult>> ReplacedPromise;
+			if (DeferredLoad)
+			{
+				ReplacedPromise.Emplace(MoveTemp(DeferredLoad->Promise));
+			}
+			DeferredLoad.Emplace();
+			DeferredLoad->ToxPath = InToxPath;
+			DeferredLoad->Component = Component;
+			DeferredLoad->TimeoutInSeconds = TimeoutInSeconds;
+			TFuture<FTouchLoadResult> Future = DeferredLoad->Promise.GetFuture();
+			UE_LOG(LogTouchEngine, Log, TEXT("Loading of the tox file '%s' will start once the current load of '%s' is done"), *InToxPath, *LastToxPathAttemptedToLoad);
+			// Last, as its continuation can request another load, which then replaces this one
+			if (ReplacedPromise)
+			{
+				ReplacedPromise->EmplaceValue(FTouchLoadResult::MakeFailure(TEXT("Replaced by a newer load")));
+			}
+			return Future;
+		}
+
+		// This load is newer than a deferred one, which must not run after it
+		if (DeferredLoad)
+		{
+			TPromise<FTouchLoadResult> ReplacedPromise = MoveTemp(DeferredLoad->Promise);
+			DeferredLoad.Reset();
+			ReplacedPromise.EmplaceValue(FTouchLoadResult::MakeFailure(TEXT("Replaced by a newer load")));
+		}
+		
+		EmplaceLoadPromiseIfSet_GameThread(FTouchLoadResult::MakeFailure(TEXT("New load started")), false);
+		
+		// Loading a tox starts a TouchEngine process. A component loaded by the cooker (for example from PostLoad) must not do that.
 		if (UE::GetIsCookerLoadingPackage())
 		{
 			return MakeFulfilledPromise<FTouchLoadResult>(FTouchLoadResult::MakeFailure(TEXT("Loading .tox files is not allowed while GIsCookerLoadingPackage is set."))).GetFuture();
@@ -96,7 +129,13 @@ namespace UE::TouchEngine
 
 		if (!TouchResources.ErrorLog)
 		{
+			FScopeLock Lock(&TouchResourcesLock);
 			TouchResources.ErrorLog = MakeShared<FTouchErrorLog>(TWeakObjectPtr<UTouchEngineComponentBase>(Component));
+		}
+		else
+		{
+			// A new load: report again the issues that were reported for the previous one
+			TouchResources.ErrorLog->ClearReportedMessages();
 		}
 		// TouchEngine.dll is delay-loaded: without this check, the first TE call below crashes the process instead of reporting an error.
 		if (!ITouchEngineModule::Get().IsTouchEngineLibInitialized())
@@ -149,7 +188,9 @@ namespace UE::TouchEngine
 			// after a load timed out and was already unloaded), waiting for that event would leave us in Unloading forever.
 			if (TEInstanceHasFile(TouchResources.TouchEngineInstance) && TEInstanceUnload(TouchResources.TouchEngineInstance) == TEResultSuccess)
 			{
-				LoadState_GameThread = ELoadState::Unloading; // OnInstancedUnloaded_AnyThread completes the unload on the game thread, after this returns
+				// OnInstancedUnloaded_AnyThread completes the unload on the game thread, after this returns. The comment on TEInstanceUnload in
+				// TEInstance.h says the instance then sends TEEventInstanceReady, but TouchEngine sends TEEventInstanceDidUnload: keep waiting for that one.
+				LoadState_GameThread = ELoadState::Unloading;
 			}
 			else
 			{
@@ -280,6 +321,11 @@ namespace UE::TouchEngine
 	void FTouchEngine::FTouchResources::ForceCloseTEInstance()
 	{
 		TouchEngineInstance.reset();
+		if (ResourceProvider)
+		{
+			// Usually already done by SharedCleanUp. TouchEngine releases the fences only once every reference to the instance is gone.
+			ResourceProvider->ClearSavedInstance();
+		}
 		if (FrameCooker)
 		{
 			FrameCooker->ResetTouchEngineInstance();
@@ -292,22 +338,23 @@ namespace UE::TouchEngine
 
 	void FTouchEngine::SetCookMode(bool bIsIndependent)
 	{
-		if (ensureMsgf(!TouchResources.TouchEngineInstance, TEXT("TimeMode can only be set before the engine is started.")))
-		{
-			TimeMode = bIsIndependent
-				? TETimeInternal
-				: TETimeExternal;
-		}
+		// Passed to TEInstanceConfigure on every load, so it can change between loads of the same instance
+		TimeMode = bIsIndependent
+			? TETimeInternal
+			: TETimeExternal;
 	}
 
 	bool FTouchEngine::SetFrameRate(int64 FrameRate)
 	{
-		if (ensureMsgf(!TouchResources.TouchEngineInstance, TEXT("TargetFrameRate can only be set before the engine is started.")))
+		TargetFrameRate = FrameRate;
+		if (TouchResources.TouchEngineInstance)
 		{
-			TargetFrameRate = FrameRate;
-			return true;
+			// TouchEngine accepts a new frame rate at any time
+			const TEResult Result = TEInstanceSetFrameRate(TouchResources.TouchEngineInstance, TargetFrameRate, 1);
+			UE_CLOG(Result != TEResultSuccess, LogTouchEngine, Warning, TEXT("TEInstanceSetFrameRate(%lld) returned '%s'"), FrameRate, *TEResultToString(Result));
+			return Result == TEResultSuccess;
 		}
-		return false;
+		return true;
 	}
 	
 	bool FTouchEngine::SetExportedTexturePoolSize(int ExportedTexturePoolSize)
@@ -368,6 +415,12 @@ namespace UE::TouchEngine
 
 		{
 			FScopeLock Lock(&LoadTimeoutTaskLock);
+			if (LoadTimeoutTaskHandle)
+			{
+				// The timeout of an earlier load would otherwise stay registered, and unload this one
+				FCoreDelegates::OnBeginFrame.Remove(LoadTimeoutTaskHandle.GetValue());
+				LoadTimeoutTaskHandle.Reset();
+			}
 			// Here we will check if the task passed its timeout, and if yes we unload it. Using the OnBeginFrame delegate to have a consistent implementation for Editor and Game
 			LoadTimeoutTaskHandle = FCoreDelegates::OnBeginFrame.AddLambda([EndTime = FPlatformTime::Seconds() + TimeoutInSeconds, TimeoutInSeconds = TimeoutInSeconds, InToxPath = InToxPath, WeakThis = SharedThis(this)->AsWeak()]()
 			{
@@ -421,7 +474,10 @@ namespace UE::TouchEngine
 		if (!TouchResources.TouchEngineInstance)
 		{
 			checkf(!TouchResources.ResourceProvider, TEXT("ResourceProvider was expected to be null if there is no running instance!"));
-			TouchResources.ResourceProvider = ITouchEngineModule::Get().CreateResourceProvider();
+			{
+				FScopeLock Lock(&TouchResourcesLock);
+				TouchResources.ResourceProvider = ITouchEngineModule::Get().CreateResourceProvider();
+			}
 			if (!OutputResultAndCheckForError_GameThread(TouchResources.ResourceProvider ? TEResultSuccess : TEResultFeatureNotSupportedBySystem,
 				FString::Printf(TEXT("TouchEngine requires DirectX 12, but the current RHI is `%s`. Set Default RHI to DirectX 12 in Project Settings > Platforms > Windows."), GDynamicRHI->GetName())))
 			{
@@ -431,7 +487,13 @@ namespace UE::TouchEngine
 			// The TE instance may get destroyed latently after the owning FTouchEngine is!
 			// HazardPointer's job is to avoid TE from keep on to garbage memory; the HazardPointer is destroyed after the TE instance is destroyed.
 			TouchResources.HazardPointer = MakeShared<FTouchEngineHazardPointer>(SharedThis(this));
-			const TEResult TouchEngineInstanceResult = TEInstanceCreate(FTouchEngineHazardPointer::TouchEventCallback_AnyThread, FTouchEngineHazardPointer::LinkValueCallback_AnyThread, TouchResources.HazardPointer.Get(), TouchResources.TouchEngineInstance.take());
+			// Created into a local, then stored under the lock: callbacks of an instance being destroyed may be reading TouchResources
+			TouchObject<TEInstance> NewInstance;
+			const TEResult TouchEngineInstanceResult = TEInstanceCreate(FTouchEngineHazardPointer::TouchEventCallback_AnyThread, FTouchEngineHazardPointer::LinkValueCallback_AnyThread, TouchResources.HazardPointer.Get(), NewInstance.take());
+			{
+				FScopeLock Lock(&TouchResourcesLock);
+				TouchResources.TouchEngineInstance = MoveTemp(NewInstance);
+			}
 			UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceCreate(event_callback: '%p', link_callback: '%p', callback_info: '%p', instance: '%p') [Thread: '%s'] => Returned:  '%s'"),
 				FTouchEngineHazardPointer::TouchEventCallback_AnyThread,
 				FTouchEngineHazardPointer::LinkValueCallback_AnyThread,
@@ -443,6 +505,11 @@ namespace UE::TouchEngine
 			
 			if (!OutputResultAndCheckForError_GameThread(TouchEngineInstanceResult, TEXT("Unable to create TouchEngine Instance")))
 			{
+				// Without an instance, the next load creates them again, and expects them to be null
+				FScopeLock Lock(&TouchResourcesLock);
+				TouchResources.TouchEngineInstance.reset();
+				TouchResources.ResourceProvider.Reset();
+				TouchResources.HazardPointer.Reset();
 				return false;
 			}
 
@@ -485,7 +552,8 @@ namespace UE::TouchEngine
 			? FString::Printf(TEXT("Unable to configure TouchEngine with tox file '%s'"), *InToxPath)
 			: TEXT("Unable to configure TouchEngine");
 		
-		const TEResult ConfigurationResult = TEInstanceConfigure(TouchResources.TouchEngineInstance, Path, TimeMode);
+		ConfiguredTimeMode = TimeMode;
+		const TEResult ConfigurationResult = TEInstanceConfigure(TouchResources.TouchEngineInstance, Path, ConfiguredTimeMode);
 		UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceConfigure(TEInstance: '%p', path: '%hs', mode: '%s') [Thread: '%s'] => Returned:  '%s'"),
 			TouchResources.TouchEngineInstance.get(),
 			Path,
@@ -503,10 +571,19 @@ namespace UE::TouchEngine
 		return true;
 	}
 
+	FTouchEngine::FCallbackResources FTouchEngine::GetCallbackResources_AnyThread() const
+	{
+		FScopeLock Lock(&TouchResourcesLock);
+		return { TouchResources.TouchEngineInstance.get(), TouchResources.ErrorLog, TouchResources.ResourceProvider, TouchResources.VariableManager, TouchResources.FrameCooker };
+	}
+
 	void FTouchEngine::TouchEventCallback_AnyThread(TEInstance* Instance, TEEvent Event, TEResult Result, int64_t StartTimeValue, int32_t StartTimeScale, int64_t EndTimeValue, int32_t EndTimeScale)
 	{
-		const bool bIsDestroyingTouchEngine = !TouchResources.ResourceProvider.IsValid();
-		if (bIsDestroyingTouchEngine)
+		// One copy for the whole callback: the game thread can move TouchResources out (DestroyResources_GameThread) meanwhile
+		const FCallbackResources Resources = GetCallbackResources_AnyThread();
+		const bool bIsDestroyingTouchEngine = !Resources.ResourceProvider.IsValid();
+		// Events of an instance being destroyed must not change the state of this FTouchEngine, which may already be loading another one
+		if (bIsDestroyingTouchEngine || Instance != Resources.Instance)
 		{
 			return;
 		}
@@ -514,7 +591,7 @@ namespace UE::TouchEngine
 			*GetCurrentThreadStr(),
 			*TEEventToString(Event),
 			TEResultGetDescription(Result), 
-			TouchResources.FrameCooker ? TouchResources.FrameCooker->GetCookingFrameID() : -1,
+			Resources.FrameCooker ? Resources.FrameCooker->GetCookingFrameID() : -1,
 			StartTimeValue, StartTimeScale, EndTimeValue, EndTimeScale );
 
 		switch (Event)
@@ -526,14 +603,14 @@ namespace UE::TouchEngine
 		case TEEventFrameDidFinish:
 			{
 				//todo: when cancelled, TouchResources.FrameCooker->GetCookingFrameID() returns -1, we should be able to return the last one that was set prior
-				const int64 CookingFrameID = TouchResources.FrameCooker ? TouchResources.FrameCooker->GetCookingFrameID() : -1;
+				const int64 CookingFrameID = Resources.FrameCooker ? Resources.FrameCooker->GetCookingFrameID() : -1;
 				UE_CLOG(Result == TEResultSuccess, LogTouchEngine, Log, TEXT("TEEventFrameDidFinish[%s] for frame `%lld`:  StartTime: %lld  TimeScale: %d    EndTime: %lld  TimeScale: %d => %s"), *GetCurrentThreadStr(), CookingFrameID, StartTimeValue, StartTimeScale, EndTimeValue, EndTimeScale, *TEResultToString(Result));
 				if (Result != TEResultSuccess)
 				{
 					UE_CLOG(Result == TEResultCancelled, LogTouchEngine, Log, TEXT("TEEventFrameDidFinish[%s] for frame `%lld`:  StartTime: %lld  TimeScale: %d    EndTime: %lld  TimeScale: %d => %s (`%hs`)"), *GetCurrentThreadStr(), CookingFrameID, StartTimeValue, StartTimeScale, EndTimeValue, EndTimeScale, *TEResultToString(Result), TEResultGetDescription(Result));
-					if (Result != TEResultCancelled && TouchResources.ErrorLog)
+					if (Result != TEResultCancelled && Resources.ErrorLog)
 					{
-						TouchResources.ErrorLog->AddResult(TEXT("The Cook was not successful."), Result, FString(), GET_FUNCTION_NAME_CHECKED(FTouchEngine, TouchEventCallback_AnyThread));
+						Resources.ErrorLog->AddResult(TEXT("The Cook was not successful."), Result, FString(), GET_FUNCTION_NAME_CHECKED(FTouchEngine, TouchEventCallback_AnyThread));
 					}
 				}
 				
@@ -542,9 +619,9 @@ namespace UE::TouchEngine
 				UE_LOG(LogTouchEngine, Log, TEXT(" -- TouchEventCallback_AnyThread with event 'TEEventFrameDidFinish' and start_time_value '%lld' [time_scale: '%d'], end_time_value '%lld' [time_scale: '%d'], for CookingFrame `%lld`. FrameDropped? `%s"),
 					StartTimeValue, StartTimeScale, EndTimeValue, EndTimeScale, CookingFrameID, bFrameDropped ? TEXT("TRUE") : TEXT("FALSE"))
 
-				if (TouchResources.FrameCooker.IsValid())
+				if (Resources.FrameCooker.IsValid())
 				{
-					TouchResources.FrameCooker->OnFrameFinishedCooking_AnyThread(Result, bFrameDropped, static_cast<double>(StartTimeValue) / StartTimeScale, static_cast<double>(EndTimeValue) / EndTimeScale);
+					Resources.FrameCooker->OnFrameFinishedCooking_AnyThread(Result, bFrameDropped, static_cast<double>(StartTimeValue) / StartTimeScale, static_cast<double>(EndTimeValue) / EndTimeScale);
 				}
 				LastFrameStartTimeValue = StartTimeValue;
 				break;
@@ -601,9 +678,10 @@ namespace UE::TouchEngine
 				OnLoadError_AnyThread(ErrorMessage, Result);
 				return;
 			}
-			if (Severity == TESeverityWarning && TouchResources.ErrorLog)
+			const TSharedPtr<FTouchErrorLog> ErrorLog = GetCallbackResources_AnyThread().ErrorLog;
+			if (Severity == TESeverityWarning && ErrorLog)
 			{
-				TouchResources.ErrorLog->AddResult( FString::Printf(TEXT("Loading the Tox file '%s' issued a warning."), *LastToxPathAttemptedToLoad),
+				ErrorLog->AddResult( FString::Printf(TEXT("Loading the Tox file '%s' issued a warning."), *LastToxPathAttemptedToLoad),
 					Result,FString(),GET_FUNCTION_NAME_CHECKED(FTouchEngine, OnInstancedLoaded_AnyThread));
 			}
 			FinishLoadInstance_AnyThread(Instance);
@@ -612,8 +690,13 @@ namespace UE::TouchEngine
 
 	void FTouchEngine::FinishLoadInstance_AnyThread(TEInstance* Instance)
 	{
+		const TSharedPtr<FTouchResourceProvider> ResourceProvider = GetCallbackResources_AnyThread().ResourceProvider;
+		if (!ResourceProvider)
+		{
+			return; // being destroyed
+		}
 		// We must check whether the loaded instance is compatible with Unreal Engine
-		const FTouchLoadInstanceResult ValidationResult = TouchResources.ResourceProvider->ValidateLoadedTouchEngine();
+		const FTouchLoadInstanceResult ValidationResult = ResourceProvider->ValidateLoadedTouchEngine();
 		if (ValidationResult.IsFailure())
 		{
 			OnLoadError_AnyThread(ValidationResult.Error.GetValue());
@@ -646,11 +729,13 @@ namespace UE::TouchEngine
 				{
 					return;
 				}
-				SharedThis->TouchResources.VariableManager = MakeShared<FTouchVariableManager>(SharedThis->TouchResources.TouchEngineInstance, SharedThis->TouchResources.ResourceProvider, SharedThis->TouchResources.ErrorLog);
-
 				check(SharedThis->TouchResources.ResourceProvider); //TouchResources.ResourceProvider is supposed to be valid at this point as it has been created in InstantiateEngineWithToxFile
-				SharedThis->TouchResources.FrameCooker = MakeShared<FTouchFrameCooker>(SharedThis->TouchResources.TouchEngineInstance, *SharedThis->TouchResources.VariableManager, *SharedThis->TouchResources.ResourceProvider);
-				SharedThis->TouchResources.FrameCooker->SetTimeMode(SharedThis->TimeMode);
+				{
+					FScopeLock Lock(&SharedThis->TouchResourcesLock);
+					SharedThis->TouchResources.VariableManager = MakeShared<FTouchVariableManager>(SharedThis->TouchResources.TouchEngineInstance, SharedThis->TouchResources.ResourceProvider, SharedThis->TouchResources.ErrorLog);
+					SharedThis->TouchResources.FrameCooker = MakeShared<FTouchFrameCooker>(SharedThis->TouchResources.TouchEngineInstance, *SharedThis->TouchResources.VariableManager, *SharedThis->TouchResources.ResourceProvider);
+				}
+				SharedThis->TouchResources.FrameCooker->SetTimeMode(SharedThis->ConfiguredTimeMode);
 			
 				SharedThis->LoadState_GameThread = ELoadState::Ready;
 				SharedThis->EmplaceLoadPromiseIfSet_GameThread(FTouchLoadResult::MakeSuccess(MoveTemp(VariablesIn.Value), MoveTemp(VariablesOut.Value)));
@@ -665,6 +750,14 @@ namespace UE::TouchEngine
 			{
 				if (const TSharedPtr<FTouchEngine> ThisPin = WeakThis.Pin())
 				{
+					// Like the success path in FinishLoadInstance_AnyThread: when no load is running, the error is from an earlier load, for example
+					// the TEResultCancelled sent for a load that Unload_GameThread stopped. Its promise was already failed, and acting on it would fail
+					// the load waiting for the unload to finish.
+					if (ThisPin->LoadState_GameThread != ELoadState::Loading)
+					{
+						UE_LOG(LogTouchEngine, Verbose, TEXT("Ignoring a load error that arrived when no load was running: %s"), *BaseErrorMessage);
+						return;
+					}
 					const FString ResultDescription = Result ? TEResultGetDescription(Result.GetValue()) : FString();
 					const FString FinalMessage = !BaseErrorMessage.IsEmpty() ? FString::Printf(TEXT("%s %s"), *BaseErrorMessage, *ResultDescription) : ResultDescription;
 					if (ThisPin->TouchResources.ErrorLog)
@@ -748,8 +841,10 @@ namespace UE::TouchEngine
 
 	void FTouchEngine::LinkValue_AnyThread(TEInstance* Instance, TELinkEvent Event, const char* Identifier)
 	{
-		const bool bIsDestroyingTouchEngine = !TouchResources.ResourceProvider.IsValid();
-		if (bIsDestroyingTouchEngine)
+		// One copy for the whole callback: the game thread can move TouchResources out (DestroyResources_GameThread) meanwhile
+		const FCallbackResources Resources = GetCallbackResources_AnyThread();
+		const bool bIsDestroyingTouchEngine = !Resources.ResourceProvider.IsValid();
+		if (bIsDestroyingTouchEngine || Instance != Resources.Instance)
 		{
 			return;
 		}
@@ -761,15 +856,16 @@ namespace UE::TouchEngine
 		const bool bIsOutputValue = Result == TEResultSuccess && Info && Info->scope == TEScopeOutput;
 		const bool bHasValueChanged = Event == TELinkEventValueChange;
 		const bool bIsTextureValue = Info && Info->type == TELinkTypeTexture;
-		if (bIsOutputValue && bHasValueChanged && TouchResources.FrameCooker)
+		if (bIsOutputValue && bHasValueChanged && Resources.FrameCooker)
 		{
 			if (bIsTextureValue)
 			{
-				TouchResources.FrameCooker->ProcessLinkTextureValueChanged_AnyThread(Identifier);
+				Resources.FrameCooker->ProcessLinkTextureValueChanged_AnyThread(Instance, Identifier);
 			}
-			if (TouchResources.VariableManager && TouchResources.FrameCooker->GetCookingFrameID() >= 0)
+			const int64 CookingFrameID = Resources.FrameCooker->GetCookingFrameID();
+			if (Resources.VariableManager && CookingFrameID >= 0)
 			{
-				TouchResources.VariableManager->SetFrameLastUpdatedForParameter(Identifier, TouchResources.FrameCooker->GetCookingFrameID());
+				Resources.VariableManager->SetFrameLastUpdatedForParameter(Identifier, CookingFrameID);
 			}
 		}
 	}
@@ -787,6 +883,13 @@ namespace UE::TouchEngine
 			}
 		}
 		
+		if (DeferredLoad)
+		{
+			// Unloading or destroying: the load requested after the current one must not start either
+			TPromise<FTouchLoadResult> DeferredPromise = MoveTemp(DeferredLoad->Promise);
+			DeferredLoad.Reset();
+			DeferredPromise.EmplaceValue(FTouchLoadResult::MakeFailure(TEXT("TouchEngine being reset.")));
+		}
 		EmplaceLoadPromiseIfSet_GameThread(FTouchLoadResult::MakeFailure(TEXT("TouchEngine being reset.")));
 		LastToxPathAttemptedToLoad.Empty();
 		if (TouchResources.FrameCooker)
@@ -801,7 +904,7 @@ namespace UE::TouchEngine
 
 	void FTouchEngine::CreateNewLoadPromise()
 	{
-		EmplaceLoadPromiseIfSet_GameThread(FTouchLoadResult::MakeFailure(TEXT("New load started")));
+		EmplaceLoadPromiseIfSet_GameThread(FTouchLoadResult::MakeFailure(TEXT("New load started")), false);
 		LoadPromise = TPromise<FTouchLoadResult>();
 	}
 
@@ -813,7 +916,7 @@ namespace UE::TouchEngine
 		return Future;
 	}
 
-	void FTouchEngine::EmplaceLoadPromiseIfSet_GameThread(FTouchLoadResult LoadResult)
+	void FTouchEngine::EmplaceLoadPromiseIfSet_GameThread(FTouchLoadResult LoadResult, bool bUpdateState)
 	{
 		check(IsInGameThread());
 		
@@ -826,11 +929,39 @@ namespace UE::TouchEngine
 
 		UE_CLOG(LoadResult.IsSuccess(), LogTouchEngine, Display, TEXT("Successfully finished loading TouchEngine instance with tox file `%s`"), *GetToxPath());
 		UE_CLOG(LoadResult.IsFailure(), LogTouchEngine, Warning, TEXT("Loading TouchEngine instance with tox file '%s' raised the error: '%s'"), *GetToxPath(), *LoadResult.FailureResult->ErrorMessage);
-		LoadState_GameThread = LoadResult.IsSuccess()
-			? ELoadState::Ready
-			: ELoadState::FailedToLoad;
-		LastToxPathAttemptedToLoad = LoadResult.IsSuccess() ? LastToxPathAttemptedToLoad : FString();
+		if (bUpdateState)
+		{
+			LoadState_GameThread = LoadResult.IsSuccess()
+				? ELoadState::Ready
+				: ELoadState::FailedToLoad;
+			LastToxPathAttemptedToLoad = LoadResult.IsSuccess() ? LastToxPathAttemptedToLoad : FString();
+		}
 		Promise.EmplaceValue(MoveTemp(LoadResult));
+		
+		if (bUpdateState && DeferredLoad)
+		{
+			StartDeferredLoadLater_GameThread();
+		}
+	}
+
+	void FTouchEngine::StartDeferredLoadLater_GameThread()
+	{
+		// Not now: this runs inside the load code paths, which continue after it
+		AsyncTask(ENamedThreads::GameThread, [WeakThis = AsWeak()]()
+		{
+			const TSharedPtr<FTouchEngine> This = WeakThis.Pin();
+			if (!This || !This->DeferredLoad || This->LoadState_GameThread == ELoadState::Loading)
+			{
+				return; // started already, cancelled, or another load is running and will start it when done
+			}
+			FDeferredLoad Load = MoveTemp(*This->DeferredLoad);
+			This->DeferredLoad.Reset();
+			This->LoadTox_GameThread(Load.ToxPath, Load.Component.Get(), Load.TimeoutInSeconds)
+				.Next([Promise = MoveTemp(Load.Promise)](FTouchLoadResult LoadResult) mutable
+				{
+					Promise.EmplaceValue(MoveTemp(LoadResult));
+				});
+		});
 	}
 
 	void FTouchEngine::DestroyResources_GameThread(FString OldToxPath)
@@ -854,8 +985,13 @@ namespace UE::TouchEngine
 			TouchResources.VariableManager->ClearSavedData(); //it is safe to call it here as all calls to SetTOPInput would have happened by now
 		}
 		
-		FTouchResources KeepAlive = MoveTemp(TouchResources);
-		TouchResources.Reset(); // We need the TouchResources variable of this FTouchEngine to be cleared before calling the functions below.
+		FTouchResources KeepAlive;
+		{
+			// From here, the TouchEngine callbacks see no resources and return
+			FScopeLock Lock(&TouchResourcesLock);
+			KeepAlive = MoveTemp(TouchResources);
+			TouchResources.Reset(); // We need the TouchResources variable of this FTouchEngine to be cleared before calling the functions below.
+		}
 
 		KeepAlive.ForceCloseTEInstance(); // We want to ensure that the TEInstance has been released, so we start destroying some of the resources
 

@@ -89,7 +89,9 @@ namespace UE::TouchEngine
 		/** Execute the next queued CookFrameRequest if no cook is on going */
 		bool ExecuteNextPendingCookFrame_GameThread() const;
 		
+		/** Used from the next load on: TouchEngine takes the time mode when a tox file is configured. */
 		void SetCookMode(bool bIsIndependent);
+		/** Applied to the running instance too, if any. Returns false if TouchEngine refused it. */
 		bool SetFrameRate(int64 FrameRate);
 		float GetFrameRate() const
 		{
@@ -98,13 +100,13 @@ namespace UE::TouchEngine
 		bool SetExportedTexturePoolSize(int ExportedTexturePoolSize);
 		bool SetImportedTexturePoolSize(int ImportedTexturePoolSize);
 
-		/* Code to be reviewed */
-		FTouchEngineCHOP GetCHOPOutputSingleSample(const FString& Identifier) const	{ return LoadState_GameThread == ELoadState::Ready && ensure(TouchResources.VariableManager) ? TouchResources.VariableManager->GetCHOPOutputSingleSample(Identifier) : FTouchEngineCHOP{}; }
 		FTouchEngineCHOP GetCHOPOutput(const FString& Identifier) const				{ return LoadState_GameThread == ELoadState::Ready && ensure(TouchResources.VariableManager) ? TouchResources.VariableManager->GetCHOPOutput(Identifier) : FTouchEngineCHOP{}; }
 		UTexture2D* GetTOPOutput(const FString& Identifier) const					{ return LoadState_GameThread == ELoadState::Ready && ensure(TouchResources.VariableManager) ? TouchResources.VariableManager->GetTOPOutput(Identifier) : nullptr; }
 		bool GetBooleanOutput(const FString& Identifier) const			{ return LoadState_GameThread == ELoadState::Ready && ensure(TouchResources.VariableManager) ? TouchResources.VariableManager->GetBooleanOutput(Identifier) : bool{}; }
 		double GetDoubleOutput(const FString& Identifier) const			{ return LoadState_GameThread == ELoadState::Ready && ensure(TouchResources.VariableManager) ? TouchResources.VariableManager->GetDoubleOutput(Identifier) : double{}; }
 		int32_t GetIntegerOutput(const FString& Identifier) const		{ return LoadState_GameThread == ELoadState::Ready && ensure(TouchResources.VariableManager) ? TouchResources.VariableManager->GetIntegerOutput(Identifier) : int32_t{}; }
+		TArray<double> GetDoubleArrayOutput(const FString& Identifier) const	{ return LoadState_GameThread == ELoadState::Ready && ensure(TouchResources.VariableManager) ? TouchResources.VariableManager->GetDoubleArrayOutput(Identifier) : TArray<double>{}; }
+		TArray<int32_t> GetIntegerArrayOutput(const FString& Identifier) const	{ return LoadState_GameThread == ELoadState::Ready && ensure(TouchResources.VariableManager) ? TouchResources.VariableManager->GetIntegerArrayOutput(Identifier) : TArray<int32_t>{}; }
 		TouchObject<TEString> GetStringOutput(const FString& Identifier) const		{ return LoadState_GameThread == ELoadState::Ready && ensure(TouchResources.VariableManager) ? TouchResources.VariableManager->GetStringOutput(Identifier) : TouchObject<TEString>{}; }
 		FTouchDATFull GetTableOutput(const FString& Identifier) const				{ return LoadState_GameThread == ELoadState::Ready && ensure(TouchResources.VariableManager) ? TouchResources.VariableManager->GetTableOutput(Identifier) : FTouchDATFull{}; }
 		TArray<FString> GetCHOPChannelNames(const FString& Identifier) const		{ return LoadState_GameThread == ELoadState::Ready && ensure(TouchResources.VariableManager) ? TouchResources.VariableManager->GetCHOPChannelNames(Identifier) : TArray<FString>{}; }
@@ -174,12 +176,27 @@ namespace UE::TouchEngine
 			void ForceCloseTEInstance();
 		};
 
-		FString FailureMessage;
+		/**
+		 * Guards writes to TouchResources from the game thread, and the copies the TouchEngine callbacks make of it. The game thread reads
+		 * TouchResources without it, as it is the only writer.
+		 */
+		mutable FCriticalSection TouchResourcesLock;
+		/** What the TouchEngine callbacks use of TouchResources, copied once per callback */
+		struct FCallbackResources
+		{
+			/** Not a reference: only tells the events of the current instance from those of one being destroyed */
+			const TEInstance* Instance = nullptr;
+			TSharedPtr<FTouchErrorLog> ErrorLog;
+			TSharedPtr<FTouchResourceProvider> ResourceProvider;
+			TSharedPtr<FTouchVariableManager> VariableManager;
+			TSharedPtr<FTouchFrameCooker> FrameCooker;
+		};
+		FCallbackResources GetCallbackResources_AnyThread() const;
+
 		FString	LastToxPathAttemptedToLoad;
 		double LastLoadTimeoutInSeconds = 10.0;
 		FCriticalSection LoadTimeoutTaskLock;
 		TOptional<FDelegateHandle> LoadTimeoutTaskHandle;
-		TOptional<TEResult> LastLoadResult;
 		
 		enum class ELoadState
 		{
@@ -193,9 +210,23 @@ namespace UE::TouchEngine
 		/** Can only be written to from the game thread. */
 		ELoadState LoadState_GameThread = ELoadState::NoTouchInstance;
 
-		FCriticalSection LoadPromiseMutex;
 		/** Has a valid value while a load is active. */
 		TOptional<TPromise<FTouchLoadResult>> LoadPromise;
+
+		/**
+		 * A load requested while TouchEngine is loading another tox. TouchEngine's load events do not say which load they are for, so the
+		 * new load waits for the current one to finish. Only the last one requested is kept.
+		 */
+		struct FDeferredLoad
+		{
+			FString ToxPath;
+			TWeakObjectPtr<UTouchEngineComponentBase> Component;
+			double TimeoutInSeconds = 0;
+			TPromise<FTouchLoadResult> Promise;
+		};
+		TOptional<FDeferredLoad> DeferredLoad;
+		/** Starts DeferredLoad, if any, on the next game thread tick */
+		void StartDeferredLoadLater_GameThread();
 
 		/** The value of StartTimeValue the last time we received a TouchEventCallback of value TEEventFrameDidFinish.
 		 * If this is the first one we receive, LastFrameStartTimeValue would not be set. */
@@ -203,6 +234,8 @@ namespace UE::TouchEngine
 
 		float TargetFrameRate = 60.f;
 		TETimeMode TimeMode = TETimeInternal;
+		/** The time mode of the tox file being loaded or loaded: SetCookMode can change TimeMode meanwhile, for the next load */
+		TETimeMode ConfiguredTimeMode = TETimeInternal;
 
 		/** Systems that are only valid while there is a TouchEngine (being) loaded. */
 		FTouchResources TouchResources;
@@ -227,7 +260,12 @@ namespace UE::TouchEngine
 		void SharedCleanUp();
 		void CreateNewLoadPromise();
 		TFuture<FTouchLoadResult> EmplaceFailedPromiseAndReturnFuture_GameThread(FString ErrorMessage);
-		void EmplaceLoadPromiseIfSet_GameThread(FTouchLoadResult LoadResult);
+		/**
+		 * Completes the load promise, if set.
+		 * @param bUpdateState False when the load is only superseded by a new one, which decides the state: the current state (Loading or
+		 * Unloading) must not be replaced by FailedToLoad then.
+		 */
+		void EmplaceLoadPromiseIfSet_GameThread(FTouchLoadResult LoadResult, bool bUpdateState = true);
 		void DestroyResources_GameThread(FString OldToxPath);
 
 		bool OutputResultAndCheckForError_GameThread(const TEResult Result, const FString& ErrMessage) const;

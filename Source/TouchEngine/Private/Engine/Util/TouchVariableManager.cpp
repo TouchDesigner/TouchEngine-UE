@@ -62,69 +62,6 @@ namespace UE::TouchEngine
 		return ExistingTextureToBePooled;
 	}
 	
-	FTouchEngineCHOP FTouchVariableManager::GetCHOPOutputSingleSample(const FString& Identifier)
-	{
-		FTouchEngineCHOP Chop;
-		TouchObject<TELinkInfo> LinkInfo;
-		if (GetLinkInfo(Identifier, LinkInfo, TEScopeOutput, TELinkTypeFloatBuffer, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, GetCHOPOutputSingleSample)))
-		{
-			const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
-			const char* IdentifierAsCStr = AnsiString.Get();
-			
-			TouchObject<TEFloatBuffer> Buf;
-			const TEResult Result = TEInstanceLinkGetFloatBufferValue(TouchEngineInstance, IdentifierAsCStr, TELinkValueCurrent, Buf.take());
-			if (Result == TEResultSuccess && Buf != nullptr)
-			{
-				FTouchEngineCHOPChannel& Output = CHOPChannelOutputs.FindOrAdd(Identifier); //todo: to be reviewed, why a FTouchEngineCHOPChannel?
-
-				const int32 ChannelCount = TEFloatBufferGetChannelCount(Buf);
-				const int64 NumSamples = TEFloatBufferGetValueCount(Buf);
-				Chop.Channels.Reserve(ChannelCount);
-
-				double rate = TEFloatBufferGetRate(Buf);
-				if (!TEFloatBufferIsTimeDependent(Buf))
-				{
-					const float* const* Channels = TEFloatBufferGetValues(Buf);
-					const char* const* ChannelNames = TEFloatBufferGetChannelNames(Buf);
-					
-					// Use the channel data here
-					if (NumSamples > 0 && ChannelCount > 0)
-					{
-						for (int i = 0; i < ChannelCount; i++)
-						{
-							Chop.Channels.Add(FTouchEngineCHOPChannel {{Channels[i], static_cast<int>(NumSamples)}, ChannelNames[i]});
-						}
-					}
-				}
-				else //todo: to be reviewed
-				{
-					//length /= rate / MyFrameRate;
-					const float* const* Channels = TEFloatBufferGetValues(Buf);
-					const char* const* ChannelNames = TEFloatBufferGetChannelNames(Buf);
-
-					// Use the channel data here
-					if (NumSamples > 0 && ChannelCount > 0)
-					{
-						Output.Values.Reserve(ChannelCount);
-
-						for (int32 i = 0; i < ChannelCount; i++)
-						{
-							Output.Values.Add(Channels[i][NumSamples - 1]);
-						}
-						Output.Name = ChannelNames[0];
-					}
-					Chop.Channels.Add(Output);
-				}
-			}
-			else if (Result != TEResultSuccess)
-			{
-				ErrorLog->AddResult(FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Result, Identifier, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, GetCHOPOutputSingleSample));
-			}
-		}
-
-		return FTouchEngineCHOP{};
-	}
-
 	FTouchEngineCHOP FTouchVariableManager::GetCHOPOutput(const FString& Identifier)
 	{
 		TouchObject<TELinkInfo> LinkInfo;
@@ -313,6 +250,64 @@ namespace UE::TouchEngine
 		return c;
 	}
 
+	TArray<double> FTouchVariableManager::GetDoubleArrayOutput(const FString& Identifier)
+	{
+		TArray<double> Values;
+		TouchObject<TELinkInfo> LinkInfo;
+		if (GetLinkInfo(Identifier, LinkInfo, TEScopeOutput, TELinkTypeDouble, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, GetDoubleArrayOutput)) && LinkInfo->count > 0)
+		{
+			const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
+			const char* IdentifierAsCStr = AnsiString.Get();
+
+			Values.SetNumZeroed(LinkInfo->count);
+			const TEResult Result = TEInstanceLinkGetDoubleValue(TouchEngineInstance, IdentifierAsCStr, TELinkValueCurrent, Values.GetData(), Values.Num());
+			UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceLinkGetDoubleValue(TEInstance: '%p', identifier: '%hs', which: 'TELinkValueCurrent', value: '%p', count: '%d') [Thread: '%s'] => Returned: '%s'"),
+				TouchEngineInstance.get(),
+				IdentifierAsCStr,
+				Values.GetData(),
+				Values.Num(),
+				*GetCurrentThreadStr(),
+				*TEResultToString(Result)
+			);
+
+			if (Result != TEResultSuccess)
+			{
+				ErrorLog->AddResult(FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Result, Identifier, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, GetDoubleArrayOutput));
+			}
+		}
+
+		return Values;
+	}
+
+	TArray<int32_t> FTouchVariableManager::GetIntegerArrayOutput(const FString& Identifier)
+	{
+		TArray<int32_t> Values;
+		TouchObject<TELinkInfo> LinkInfo;
+		if (GetLinkInfo(Identifier, LinkInfo, TEScopeOutput, TELinkTypeInt, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, GetIntegerArrayOutput)) && LinkInfo->count > 0)
+		{
+			const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
+			const char* IdentifierAsCStr = AnsiString.Get();
+
+			Values.SetNumZeroed(LinkInfo->count);
+			const TEResult Result = TEInstanceLinkGetIntValue(TouchEngineInstance, IdentifierAsCStr, TELinkValueCurrent, Values.GetData(), Values.Num());
+			UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceLinkGetIntValue(TEInstance: '%p', identifier: '%hs', which: 'TELinkValueCurrent', value: '%p', count: '%d') [Thread: '%s'] => Returned: '%s'"),
+				TouchEngineInstance.get(),
+				IdentifierAsCStr,
+				Values.GetData(),
+				Values.Num(),
+				*GetCurrentThreadStr(),
+				*TEResultToString(Result)
+			);
+
+			if (Result != TEResultSuccess)
+			{
+				ErrorLog->AddResult(FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Result, Identifier, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, GetIntegerArrayOutput));
+			}
+		}
+
+		return Values;
+	}
+
 	TouchObject<TEString> FTouchVariableManager::GetStringOutput(const FString& Identifier)
 	{
 		TouchObject<TEString> c = {};
@@ -349,14 +344,25 @@ namespace UE::TouchEngine
 			const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
 			const char* IdentifierAsCStr = AnsiString.Get();
 			
-			TArray<const float*> DataPointers {CHOPChannel.Values.GetData()};
+			// Each value is a channel with a single sample, so TEFloatBufferSetValues needs one pointer per channel
+			const int32 ChannelCount = CHOPChannel.Values.Num();
+			if (ChannelCount == 0)
+			{
+				return;
+			}
+			TArray<const float*> DataPointers;
+			DataPointers.Reserve(ChannelCount);
+			for (int32 Index = 0; Index < ChannelCount; ++Index)
+			{
+				DataPointers.Add(&CHOPChannel.Values[Index]);
+			}
 
 			TouchObject<TEFloatBuffer> Buf;
-			Buf.take(TEFloatBufferCreate(-1.f, CHOPChannel.Values.Num(), 1, nullptr));
+			Buf.take(TEFloatBufferCreate(-1.f, ChannelCount, 1, nullptr));
 			const void* NullPointer = nullptr;
 			UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEFloatBufferCreate(rate: '%f', channels: '%d', capacity: '%d', names: '%p') [Thread: '%s'] => Returned: '%p'"),
 				-1.f,
-				CHOPChannel.Values.Num(),
+				ChannelCount,
 				1,
 				NullPointer,
 				*GetCurrentThreadStr(),
@@ -499,13 +505,22 @@ namespace UE::TouchEngine
 				TouchEngineInstance.get(),
 				IdentifierAsCStr,
 				NullPointer,
-				*Texture->DebugName,
+				TEXT("null"),
 				ResourceProvider->GetContext(),
 				*GetCurrentThreadStr(),
 				FrameData.FrameID,
 				*TEResultToString(Result)
 			)
-			return MakeFulfilledPromise<bool>(false).GetFuture();
+			if (Result != TEResultSuccess)
+			{
+				ErrorLog->AddResult(FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Result, Identifier, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, SetTOPInput));
+			}
+			{
+				// TouchEngine no longer uses the previous texture of this input, so we do not need to keep it alive
+				FScopeLock Lock(&TOPInputsLock);
+				TOPInputs.Remove(FName(Identifier));
+			}
+			return MakeFulfilledPromise<bool>(Result == TEResultSuccess).GetFuture();
 		}
 
 		TPromise<bool> Promise;
@@ -808,12 +823,16 @@ namespace UE::TouchEngine
 
 	void FTouchVariableManager::SetFrameLastUpdatedForParameter(const FString& Identifier, int64 FrameID)
 	{
+		// Called from the TouchEngine thread (LinkValue callback) while the game thread reads the map
+		FScopeLock Lock(&LastFrameParameterUpdatedLock);
 		LastFrameParameterUpdated.Add(Identifier, FrameID);
 	}
 
 	int64 FTouchVariableManager::GetFrameLastUpdatedForParameter(const FString& Identifier)
 	{
-		return LastFrameParameterUpdated.FindOrAdd(Identifier, -1);
+		FScopeLock Lock(&LastFrameParameterUpdatedLock);
+		const int64* FrameID = LastFrameParameterUpdated.Find(Identifier);
+		return FrameID ? *FrameID : -1;
 	}
 
 	void FTouchVariableManager::ClearSavedData()

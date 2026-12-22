@@ -136,13 +136,23 @@ namespace UE::TouchEngine
 		return FMessageLog(FTouchEngineModule::MessageLogName);
 	}
 
+	void FTouchErrorLog::ClearReportedMessages()
+	{
+		FScopeLock Lock(&TriggeredErrorsLock);
+		TriggeredErrors.Empty();
+	}
+
 	void FTouchErrorLog::AddLog(const FLogData& LogData)
 	{
-		if (TriggeredErrors.Contains(LogData))
 		{
-			return;
+			FScopeLock Lock(&TriggeredErrorsLock);
+			bool bAlreadyReported = false;
+			TriggeredErrors.Add(LogData, &bAlreadyReported);
+			if (bAlreadyReported)
+			{
+				return;
+			}
 		}
-		TriggeredErrors.Add(LogData);
 
 		// We do not want this to run right away as it might be called from one of the promise
 		// and this call flushes the RenderThread which can create deadlocks

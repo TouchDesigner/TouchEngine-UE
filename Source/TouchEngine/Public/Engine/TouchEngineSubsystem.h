@@ -94,7 +94,10 @@ public:
 private:
 	struct FLoadTask
 	{
-		UToxAsset* ToxAsset;
+		/** Weak: GC does not see this struct, and the asset can be deleted while the task waits */
+		TWeakObjectPtr<UToxAsset> ToxAsset;
+		/** The path when the task was created, so the result can be cached even if the asset is gone */
+		FString AbsoluteFilePath;
 		TPromise<UE::TouchEngine::FCachedToxFileInfo> Promise;
 		double LoadTimeoutInSeconds;
 	};
@@ -103,6 +106,13 @@ private:
 	TArray<FLoadTask> TaskQueue;
 
 	TMap<FString, UE::TouchEngine::FTouchLoadResult> CachedFileData;
+	/** For the failed loads in CachedFileData: the time stamp of the file then (FDateTime::MinValue() if missing). A change means a retry. */
+	TMap<FString, FDateTime> FailedLoadFileTimeStamps;
+	
+	/** Adds the result to CachedFileData, and remembers the file's time stamp if it is a failure */
+	void CacheLoadResult(const FString& AbsoluteFilePath, const UE::TouchEngine::FTouchLoadResult& LoadResult);
+	/** True for a cached failure whose file was created or changed since: loading it again may succeed */
+	bool IsCachedFailureOutdated(const FString& AbsoluteFilePath) const;
 
 	// Temporary pointer needed to have IsLoading return true for this asset when it is starting to be processed in GetOrLoadParamsFromTox.
 	TWeakObjectPtr<UToxAsset> ToxAssetToStartLoading;

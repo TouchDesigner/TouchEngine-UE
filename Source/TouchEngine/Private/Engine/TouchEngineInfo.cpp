@@ -19,14 +19,37 @@
 #include "Engine/Util/CookFrameData.h"
 
 #include "Misc/Paths.h"
+#include "Async/Async.h"
 #include "Util/TouchEngineStatsGroup.h"
 #include "Util/TouchFrameCooker.h"
 
 DECLARE_CYCLE_STAT(TEXT("DynVar - Set"), STAT_StatsVarSet, STATGROUP_TouchEngine);
 DECLARE_CYCLE_STAT(TEXT("DynVar - Get"), STAT_StatsVarGet, STATGROUP_TouchEngine);
 
+namespace UE::TouchEngine::Private
+{
+	/**
+	 * ~FTouchEngine must run on the game thread, but a TouchEngine callback can hold the last reference, on a TouchEngine thread.
+	 * Checking the reference count before releasing it would race with the game thread, so the deleter moves the delete instead.
+	 */
+	static TSharedRef<FTouchEngine> MakeTouchEngine()
+	{
+		return TSharedRef<FTouchEngine>(new FTouchEngine(), [](FTouchEngine* TouchEngine)
+		{
+			if (IsInGameThread())
+			{
+				delete TouchEngine;
+			}
+			else
+			{
+				AsyncTask(ENamedThreads::GameThread, [TouchEngine]() { delete TouchEngine; });
+			}
+		});
+	}
+}
+
 UTouchEngineInfo::UTouchEngineInfo()
-  : Super(), Engine(MakeShared<UE::TouchEngine::FTouchEngine>())
+  : Super(), Engine(UE::TouchEngine::Private::MakeTouchEngine())
 {
 }
 
@@ -95,6 +118,18 @@ int32 UTouchEngineInfo::GetIntegerOutput(const FString& Identifier) const
 {
 	SCOPE_CYCLE_COUNTER(STAT_StatsVarGet);
 	return Engine->GetIntegerOutput(Identifier);
+}
+
+TArray<double> UTouchEngineInfo::GetDoubleArrayOutput(const FString& Identifier) const
+{
+	SCOPE_CYCLE_COUNTER(STAT_StatsVarGet);
+	return Engine->GetDoubleArrayOutput(Identifier);
+}
+
+TArray<int32> UTouchEngineInfo::GetIntegerArrayOutput(const FString& Identifier) const
+{
+	SCOPE_CYCLE_COUNTER(STAT_StatsVarGet);
+	return Engine->GetIntegerArrayOutput(Identifier);
 }
 
 TouchObject<TEString> UTouchEngineInfo::GetStringOutput(const FString& Identifier) const

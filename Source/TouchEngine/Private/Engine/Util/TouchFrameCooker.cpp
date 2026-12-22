@@ -63,7 +63,9 @@ namespace UE::TouchEngine
 			if (TSharedPtr<FTouchFrameCooker> This = WeakThis.Pin())
 			{
 				FScopeLock Lock(&This->PendingFrameMutex);
-				if (This->InProgressFrameCook)
+				// Only for the cook in progress: queued cooks that are discarded or cancelled also end here, and must not release the textures
+				// TouchEngine may still be reading for the cook in progress. Their own inputs were never sent, or were merged into the next cook.
+				if (This->InProgressFrameCook && This->InProgressFrameCook->FrameData.FrameID == Result.FrameData.FrameID)
 				{
 					for (const TPair<FString, FTouchEngineDynamicVariableStruct>& Var : This->InProgressFrameCook->VariablesToSend)
 					{
@@ -106,7 +108,13 @@ namespace UE::TouchEngine
 		}
 		
 		FScopeLock Lock(&PendingFrameMutex);
-		if (ensure(InProgressCookResult))
+		if (!InProgressCookResult)
+		{
+			// The cook was already finished, for example by CancelCurrentFrame_GameThread before the frame was sent to TouchEngine
+			UE_LOG(LogTouchEngine, Log, TEXT("[OnFrameFinishedCooking_AnyThread[%s]] No cook result is pending, the event (%s) is ignored"), *GetCurrentThreadStr(), *TEResultToString(Result));
+			return;
+		}
+		
 		{
 			InProgressCookResult->bWasFrameDropped = bInWasFrameDropped && FrameLastUpdated > -1; // if it is the first frame, we cannot consider it dropped
 			if (CookResult == ECookFrameResult::Success && !InProgressCookResult->bWasFrameDropped) // if the cook was successful and the frame not dropped, we update the FrameLastUpdated
@@ -123,21 +131,25 @@ namespace UE::TouchEngine
 			InProgressCookResult->TECookEndTime = CookEndTime;
 		}
 		
-		if ((CookResult == ECookFrameResult::Success || CookResult == ECookFrameResult::Cancelled) && ensure(InProgressCookResult))
+		// TouchEngine has finished this frame, whatever the result, so finish it here. Cancelling it instead (TEInstanceCancelFrame) fails
+		// once nothing is cooking, and then no event ever finished the frame: every following cook waited behind it.
+		FinishCurrentCookFrame_AnyThread();
+		if (CookResult != ECookFrameResult::Success && CookResult != ECookFrameResult::Cancelled)
 		{
-			FinishCurrentCookFrame_AnyThread();
-		}
-		else
-		{
-			CancelCurrentAndNextCooks(CookResult);
+			CancelPendingCooks();
 		}
 	}
 
 	void FTouchFrameCooker::CancelCurrentAndNextCooks(ECookFrameResult CookFrameResult)
 	{
-		FScopeLock Lock(&PendingFrameMutex);
+		// Not under PendingFrameMutex: cancelling the current frame calls TouchEngine (see PendingFrameMutex)
 		CancelCurrentFrame_GameThread(-1, CookFrameResult);
-		
+		CancelPendingCooks();
+	}
+
+	void FTouchFrameCooker::CancelPendingCooks()
+	{
+		FScopeLock Lock(&PendingFrameMutex);
 		while (!PendingCookQueue.IsEmpty())
 		{
 			FPendingFrameCook NextFrameCook = PendingCookQueue.Pop();
@@ -147,71 +159,110 @@ namespace UE::TouchEngine
 
 	bool FTouchFrameCooker::CancelCurrentFrame_GameThread(int64 FrameID, ECookFrameResult CookFrameResult)
 	{
-		FScopeLock Lock(&PendingFrameMutex);
-		if (InProgressFrameCook && (InProgressFrameCook->FrameData.FrameID == FrameID || FrameID < 0))
+		TouchObject<TEInstance> InstanceToCancel;
+		int64 CancelledFrameID;
 		{
+			FScopeLock Lock(&PendingFrameMutex);
+			if (!InProgressFrameCook || (InProgressFrameCook->FrameData.FrameID != FrameID && FrameID >= 0))
+			{
+				return false;
+			}
+			CancelledFrameID = InProgressFrameCook->FrameData.FrameID;
+
 			//if we still have a cook result, that means that we haven't set the promise yet, so we check if this is the frame we are supposed to cancel
 			if (InProgressCookResult)
 			{
-				InProgressCookResult->Result = CookFrameResult; // We set the result we want which will not be overriden
+				InProgressCookResult->Result = CookFrameResult; // We set the result we want which will not be overriden. It also stops a cook that was not sent yet from being sent.
 			}
 
-			if (InProgressFrameCook->bWasJobSentToTouchEngine)
-			{
-				UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceCancelFrame(TEInstance: '%p') [Thread: '%s', CookingFrame '%lld']"),
-					TouchEngineInstance.get(),
-					*GetCurrentThreadStr(),
-					FrameID
-				);
-				const TEResult CancelResult = TEInstanceCancelFrame(TouchEngineInstance); // OnFrameFinishedCooking_AnyThread ends up being called before the following statements
-				// After TEInstanceCancelFrame, InProgressFrameCook can be null at this point
-				UE_CLOG(CancelResult != TEResultSuccess, LogTouchEngineTECalls, Error, TEXT("...Called TEInstanceCancelFrame for frame %lld returned '%s'"), FrameID, *TEResultToString(CancelResult));
-			}
-			else // if we have not started the cook, we cancel manually here
+			// Without an instance (being destroyed), TouchEngine cannot cancel or finish the frame: finish it manually here
+			if (!InProgressFrameCook->bWasJobSentToTouchEngine || !TouchEngineInstance)
 			{
 				const int64_t EngineTime = ceil((InProgressFrameCook->FrameTimeInSeconds - FirstFrameStartTime) * InProgressFrameCook->TimeScale);
 				const int64 TimeScale = InProgressFrameCook->TimeScale;
 
 				OnFrameFinishedCooking_AnyThread(TEResultCancelled, true, static_cast<double>(EngineTime) / TimeScale, static_cast<double>(EngineTime) / TimeScale);
+				return true;
 			}
-
-			return true;
+			InstanceToCancel = TouchEngineInstance;
 		}
-		return false;
+
+		// Called without PendingFrameMutex (see its comment). The next cook cannot start meanwhile: it waits for the game thread to process
+		// the result of this one, so the frame cancelled is this cook's frame.
+		UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceCancelFrame(TEInstance: '%p') [Thread: '%s', CookingFrame '%lld']"),
+			InstanceToCancel.get(),
+			*GetCurrentThreadStr(),
+			CancelledFrameID
+		);
+		const TEResult CancelResult = TEInstanceCancelFrame(InstanceToCancel); // OnFrameFinishedCooking_AnyThread can be called before it returns
+		UE_CLOG(CancelResult != TEResultSuccess, LogTouchEngineTECalls, Warning, TEXT("...Called TEInstanceCancelFrame for frame %lld returned '%s'"), CancelledFrameID, *TEResultToString(CancelResult));
+		if (CancelResult != TEResultSuccess)
+		{
+			FScopeLock Lock(&PendingFrameMutex);
+			if (InProgressCookResult && InProgressFrameCook && InProgressFrameCook->FrameData.FrameID == CancelledFrameID && InProgressFrameCook->bIsStartingFrame)
+			{
+				// TEInstanceStartFrameAtTime has not returned yet, so TouchEngine has no frame to cancel: the cook sends the cancel once the frame has started.
+				// If the frame has started in between, it is not cancelled, and completes with the result set above.
+				InProgressFrameCook->bCancelOnceStarted = true;
+			}
+			// Otherwise TouchEngine has already finished the frame, and its TEEventFrameDidFinish (sent for every frame that started) is on its way.
+			// It completes the cook with the result set above. Finishing the cook here instead would let that event complete the next cook,
+			// which can start as soon as this one is finished.
+		}
+
+		return true;
 	}
 
 	bool FTouchFrameCooker::CheckIfCookTimedOut_GameThread(double CookTimeoutInSeconds)
 	{
-		FScopeLock Lock(&PendingFrameMutex);
-		if (InProgressFrameCook && (FDateTime::Now() - InProgressFrameCook->JobStartTime).GetTotalSeconds() >= CookTimeoutInSeconds) // we check if the frame Timed-out
+		int64 FrameID;
 		{
-			const int64 FrameID = InProgressFrameCook->FrameData.FrameID;
-			CancelCurrentFrame_GameThread(FrameID, ECookFrameResult::TouchEngineCookTimeout);
-			return true;
+			FScopeLock Lock(&PendingFrameMutex);
+			if (!InProgressFrameCook || (FDateTime::Now() - InProgressFrameCook->JobStartTime).GetTotalSeconds() < CookTimeoutInSeconds) // we check if the frame Timed-out
+			{
+				return false;
+			}
+			FrameID = InProgressFrameCook->FrameData.FrameID;
 		}
-		return false;
+		// Not under PendingFrameMutex: cancelling calls TouchEngine. CancelCurrentFrame_GameThread checks the frame again.
+		CancelCurrentFrame_GameThread(FrameID, ECookFrameResult::TouchEngineCookTimeout);
+		return true;
 	}
 
-	void FTouchFrameCooker::ProcessLinkTextureValueChanged_AnyThread(const char* Identifier)
+	void FTouchFrameCooker::ProcessLinkTextureValueChanged_AnyThread(TEInstance* CallingInstance, const char* Identifier)
 	{
 		using namespace UE::TouchEngine;
-		
+
 		DECLARE_SCOPE_CYCLE_COUNTER(TEXT("  III.A [AT] ProcessLink"), STAT_TE_III_A, STATGROUP_TouchEngine);
+		// Not under PendingFrameMutex (see its comment): the instance is the one TouchEngine is calling back, which is alive during the
+		// callback, and the frame data is the copy kept for the callbacks
+		if (!CallingInstance)
+		{
+			return;
+		}
+		TouchObject<TEInstance> Instance;
+		Instance.set(CallingInstance);
+		FTouchEngineInputFrameData FrameData;
+		{
+			FScopeLock Lock(&CookingFrameDataMutex);
+			FrameData = CookingFrameData;
+		}
+		
 		// Stash the state, we don't do any actual renderer work from this thread
 		TouchObject<TETexture> Texture = nullptr;
-		const TEResult Result = TEInstanceLinkGetTextureValue(TouchEngineInstance, Identifier, TELinkValueCurrent, Texture.take());
+		const TEResult Result = TEInstanceLinkGetTextureValue(Instance, Identifier, TELinkValueCurrent, Texture.take());
 		if (Result != TEResultSuccess)
 		{
 			return;
 		}
 
 		// Do not create any more values until we've processed this one (better performance)
-		TEInstanceLinkSetInterest(TouchEngineInstance, Identifier, TELinkInterestSubsequentValues);
+		TEInstanceLinkSetInterest(Instance, Identifier, TELinkInterestSubsequentValues);
 
 		const FName ParamId(Identifier);
 		VariableManager.AllocateLinkedTop(ParamId); // Avoid system querying this param from generating an output error
 
-		const FTouchImportParameters LinkParams{ TouchEngineInstance, ParamId, Texture, InProgressFrameCook.IsSet() ? InProgressFrameCook->FrameData : FTouchEngineInputFrameData() };
+		const FTouchImportParameters LinkParams{ Instance, ParamId, Texture, FrameData };
 		
 		// below calls FTouchTextureImporter::ImportTexture_AnyThread for DX12
 		const TSharedRef<FTouchFrameCooker> This = SharedThis(this);
@@ -237,7 +288,12 @@ namespace UE::TouchEngine
 
 	void FTouchFrameCooker::ResetTouchEngineInstance()
 	{
-		TouchEngineInstance.reset();
+		TouchObject<TEInstance> InstanceToRelease;
+		{
+			FScopeLock Lock(&PendingFrameMutex);
+			InstanceToRelease = MoveTemp(TouchEngineInstance);
+		}
+		// Released outside the lock, as releasing the instance can send callbacks
 	}
 
 	void FTouchFrameCooker::EnqueueCookFrame(FPendingFrameCook&& CookRequest, int32 InputBufferLimit)
@@ -315,6 +371,7 @@ namespace UE::TouchEngine
 		InProgressCookResult->FrameData = CookRequest.FrameData;
 
 		InProgressFrameCook = MoveTemp(CookRequest);
+		SetCookingFrameData(InProgressFrameCook->FrameData);
 
 		InputsSentFuture.Next([WeakThis = AsWeak(), FrameData = InProgressCookResult->FrameData](auto) mutable // This can execute on AnyThread
 		{
@@ -327,15 +384,23 @@ namespace UE::TouchEngine
 			This->ResourceProvider.FinalizeExportsToTouchEngine_AnyThread(FrameData);
 
 			TEResult Result = static_cast<TEResult>(0);
+			// A copy, used after the lock is released: the game thread can reset the cooker's instance meanwhile
+			TouchObject<TEInstance> Instance;
 			{
 				FScopeLock Lock(&This->PendingFrameMutex);
 				if (!This->InProgressFrameCook.IsSet() || This->InProgressFrameCook->FrameData.FrameID != FrameData.FrameID
-					|| This->InProgressCookResult->Result != ECookFrameResult::Count) // if the cook was cancelled or we somehow started a different frame
+					|| !This->InProgressCookResult.IsSet() || This->InProgressCookResult->Result != ECookFrameResult::Count) // if the cook was cancelled or we somehow started a different frame
+				{
+					return;
+				}
+				Instance = This->TouchEngineInstance;
+				if (!Instance)
 				{
 					return;
 				}
 				This->InProgressFrameCook->JobStartTime = FDateTime::Now();
 				This->InProgressFrameCook->bWasJobSentToTouchEngine = true;
+				This->InProgressFrameCook->bIsStartingFrame = true;
 
 				switch (This->TimeMode)
 				{
@@ -344,13 +409,13 @@ namespace UE::TouchEngine
 						Lock.Unlock(); // This is unlocked before calling TEInstanceStartFrameAtTime in case for whatever reason it finishes cooking the frame instantly. That would cause a deadlock.
 
 						UE_LOG(LogTouchEngineTECalls, Log, TEXT("==== Calling TEInstanceStartFrameAtTime(TEInstance: '%p', time_value: '%d',  time_scale '%d', discontinuity 'false') [Thread: '%s', TimeMode: 'TETimeInternal', CookingFrame '%lld']"),
-							This->TouchEngineInstance.get(),
+							Instance.get(),
 							0,
 							0,
 							*GetCurrentThreadStr(),
 							FrameData.FrameID
 						)
-						Result = TEInstanceStartFrameAtTime(This->TouchEngineInstance, 0, 0, false);
+						Result = TEInstanceStartFrameAtTime(Instance, 0, 0, false);
 						UE_CLOG(Result != TEResultSuccess, LogTouchEngine, Error, TEXT("TEInstanceStartFrameAtTime[%s] (TETimeInternal) for frame `%lld`:  Time: %d  TimeScale: %d => %s (`%hs`)"), *GetCurrentThreadStr(), FrameData.FrameID, 0, 0, *TEResultToString(Result), TEResultGetDescription(Result));
 						break;
 					}
@@ -365,28 +430,60 @@ namespace UE::TouchEngine
 						Lock.Unlock(); // This is unlocked before calling TEInstanceStartFrameAtTime in case for whatever reason it finishes cooking the frame instantly. That would cause a deadlock.
 
 						UE_LOG(LogTouchEngineTECalls, Log, TEXT("==== Calling TEInstanceStartFrameAtTime(TEInstance: '%p', time_value: '%lld',  time_scale '%lld', discontinuity 'false') [Thread: '%s', TimeMode: 'TETimeExternal', CookingFrame '%lld']"),
-							This->TouchEngineInstance.get(),
+							Instance.get(),
 							EngineTime,
 							TimeScale,
 							*GetCurrentThreadStr(),
 							FrameData.FrameID
 						)
-						Result = TEInstanceStartFrameAtTime(This->TouchEngineInstance, EngineTime, TimeScale, false);
-						UE_CLOG(Result != TEResultSuccess, LogTouchEngine, Error, TEXT("TEInstanceStartFrameAtTime[%s] (TETimeExternal) for frame `%lld`:  Time: %lld  TimeScale: %lld => %s (`%hs`)"), *GetCurrentThreadStr(), FrameData.FrameID, This->AccumulatedTime, TimeScale, *TEResultToString(Result), TEResultGetDescription(Result));
+						Result = TEInstanceStartFrameAtTime(Instance, EngineTime, TimeScale, false);
+						UE_CLOG(Result != TEResultSuccess, LogTouchEngine, Error, TEXT("TEInstanceStartFrameAtTime[%s] (TETimeExternal) for frame `%lld`:  Time: %lld  TimeScale: %lld => %s (`%hs`)"), *GetCurrentThreadStr(), FrameData.FrameID, EngineTime, TimeScale, *TEResultToString(Result), TEResultGetDescription(Result));
 						break;
 					}
 				default:
 					This->InProgressFrameCook->bWasJobSentToTouchEngine = false;
+					This->InProgressFrameCook->bIsStartingFrame = false;
 				}
 			}
 
 			const bool bSuccess = Result == TEResultSuccess;
-			if (!bSuccess) //if we are successful, FTouchEngine::TouchEventCallback_AnyThread will be called with the event TEEventFrameDidFinish, and OnFrameFinishedCooking_AnyThread will be called
+			bool bSendCancel = false;
 			{
-				// This will reacquire a lock - a bit meh but should not happen often
 				FScopeLock Lock(&This->PendingFrameMutex);
-				This->InProgressCookResult->Result = ECookFrameResult::FailedToStartCook;
-				This->FinishCurrentCookFrame_AnyThread();
+				const bool bIsSameFrame = This->InProgressFrameCook.IsSet() && This->InProgressFrameCook->FrameData.FrameID == FrameData.FrameID;
+				bool bCancelNow = false;
+				if (bIsSameFrame)
+				{
+					This->InProgressFrameCook->bIsStartingFrame = false;
+					bCancelNow = This->InProgressFrameCook->bCancelOnceStarted;
+					This->InProgressFrameCook->bCancelOnceStarted = false;
+				}
+
+				if (!bSuccess) //if we are successful, FTouchEngine::TouchEventCallback_AnyThread will be called with the event TEEventFrameDidFinish, and OnFrameFinishedCooking_AnyThread will be called
+				{
+					if (bIsSameFrame && This->InProgressCookResult.IsSet()) // could have been cancelled meanwhile
+					{
+						This->InProgressCookResult->Result = ECookFrameResult::FailedToStartCook;
+						This->FinishCurrentCookFrame_AnyThread();
+					}
+				}
+				else if (bCancelNow && This->InProgressCookResult.IsSet())
+				{
+					bSendCancel = true;
+				}
+			}
+
+			if (bSendCancel)
+			{
+				// A cancel arrived while the frame was starting. Sent without PendingFrameMutex (see its comment): the next cook cannot start before
+				// the game thread has processed the result of this one. If TouchEngine has already finished the frame, its event completes the cook as usual.
+				const TEResult CancelResult = TEInstanceCancelFrame(Instance);
+				UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceCancelFrame(TEInstance: '%p') after the frame started [Thread: '%s', CookingFrame '%lld'] => '%s'"),
+					Instance.get(),
+					*GetCurrentThreadStr(),
+					FrameData.FrameID,
+					*TEResultToString(CancelResult)
+				);
 			}
 		});
 		
@@ -410,6 +507,7 @@ namespace UE::TouchEngine
 				{
 					FScopeLock Lock(&SharedThis->PendingFrameMutex);
 					SharedThis->InProgressFrameCook.Reset();
+					SharedThis->SetCookingFrameData(FTouchEngineInputFrameData());
 					SharedThis->InProgressCookResult.Reset();
 					SharedThis->ResourceProvider.GetTextureImporter().TexturePoolMaintenance(FrameData);
 				}
@@ -421,8 +519,15 @@ namespace UE::TouchEngine
 		else
 		{
 			InProgressFrameCook.Reset();
+			SetCookingFrameData(FTouchEngineInputFrameData());
 			InProgressCookResult.Reset();
 		}
+	}
+
+	void FTouchFrameCooker::SetCookingFrameData(const FTouchEngineInputFrameData& FrameData)
+	{
+		FScopeLock Lock(&CookingFrameDataMutex);
+		CookingFrameData = FrameData;
 	}
 }
 

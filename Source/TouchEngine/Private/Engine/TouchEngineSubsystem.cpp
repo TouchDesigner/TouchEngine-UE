@@ -19,6 +19,7 @@
 #include "Engine/TouchEngineInfo.h"
 #include "Engine/TouchEngine.h"
 
+#include "HAL/FileManager.h"
 #include "Misc/Paths.h"
 
 // class FAssetRegistryModule;
@@ -72,6 +73,13 @@ void UTouchEngineSubsystem::Deinitialize()
 		Task.Promise.SetValue(UE::TouchEngine::FCachedToxFileInfo::MakeFailure(FailureReason));
 	}
 	TaskQueue.Empty();
+
+	// Without this, the instance used to load the tox files for the details panel was only released when GC destroyed EngineForLoading.
+	// After the tasks are failed: destroying fails the current load, and the load continuation would otherwise start the next task.
+	if (IsValid(EngineForLoading))
+	{
+		EngineForLoading->Destroy();
+	}
 }
 
 TFuture<UE::TouchEngine::FCachedToxFileInfo> UTouchEngineSubsystem::GetOrLoadParamsFromTox(UToxAsset* ToxAsset, double LoadTimeoutInSeconds, bool bForceReload)
@@ -87,7 +95,9 @@ TFuture<UE::TouchEngine::FCachedToxFileInfo> UTouchEngineSubsystem::GetOrLoadPar
 	if (!bForceReload)
 	{
 		// if we have cached data, we don't really care if the file exist or not, and we don't want to run the events
-		if (const FTouchLoadResult* LoadResult = CachedFileData.Find(ToxAsset->GetAbsoluteFilePath()))
+		const FString CachedPath = ToxAsset->GetAbsoluteFilePath();
+		const FTouchLoadResult* LoadResult = CachedFileData.Find(CachedPath);
+		if (LoadResult && !IsCachedFailureOutdated(CachedPath))
 		{
 			ToxAssetToStartLoading.Reset();
 			return MakeFulfilledPromise<FCachedToxFileInfo>(FCachedToxFileInfo{*LoadResult, true}).GetFuture();
@@ -105,7 +115,7 @@ TFuture<UE::TouchEngine::FCachedToxFileInfo> UTouchEngineSubsystem::GetOrLoadPar
 		const FCachedToxFileInfo FinalResult = FCachedToxFileInfo::MakeFailure(AbsolutePath.IsEmpty() ?
 			TEXT("Invalid .tox file path. The path is empty") :
 			FString::Printf(TEXT("Invalid .tox file path. The file is not found at location '%s'"), *AbsolutePath));
-		CachedFileData.Add(AbsolutePath, FinalResult.LoadResult);
+		CacheLoadResult(AbsolutePath, FinalResult.LoadResult);
 		ToxAssetToStartLoading.Reset();
 #if WITH_EDITOR
 		ToxAsset->GetOnToxLoadedThroughSubsystem().Broadcast(ToxAsset, FinalResult);
@@ -113,10 +123,9 @@ TFuture<UE::TouchEngine::FCachedToxFileInfo> UTouchEngineSubsystem::GetOrLoadPar
 		return MakeFulfilledPromise<FCachedToxFileInfo>(FinalResult).GetFuture();
 	}
 	
-	if (bForceReload)
-	{
-		CachedFileData.Remove(AbsolutePath);
-	}
+	// Also for an outdated failure, so that IsLoading and HasFailedLoad do not report it during the new load
+	CachedFileData.Remove(AbsolutePath);
+	FailedLoadFileTimeStamps.Remove(AbsolutePath);
 
 	ToxAssetToStartLoading.Reset();
 	return EnqueueOrExecuteLoadTask(ToxAsset, LoadTimeoutInSeconds);
@@ -177,13 +186,13 @@ bool UTouchEngineSubsystem::IsLoading(const UToxAsset* ToxAsset) const
 	const TOptional<FString> AbsolutePath = Private::GetAbsoluteToxPathIfExists(ToxAsset);
 	if (AbsolutePath.IsSet())
 	{
-		if (ActiveTask && ActiveTask->ToxAsset == ToxAsset)
+		if (ActiveTask && ActiveTask->ToxAsset.Get() == ToxAsset)
 		{
 			return true;
 		}
 		for (const FLoadTask& Task :TaskQueue)
 		{
-			if (Task.ToxAsset == ToxAsset)
+			if (Task.ToxAsset.Get() == ToxAsset)
 			{
 				return true;
 			}
@@ -218,8 +227,28 @@ void UTouchEngineSubsystem::CacheLoadedDataFromComponent(UToxAsset* ToxAsset, co
 {
 	if (IsValid(ToxAsset))
 	{
-		CachedFileData.Add(ToxAsset->GetAbsoluteFilePath(), LoadResult);
+		CacheLoadResult(ToxAsset->GetAbsoluteFilePath(), LoadResult);
 	}
+}
+
+void UTouchEngineSubsystem::CacheLoadResult(const FString& AbsoluteFilePath, const UE::TouchEngine::FTouchLoadResult& LoadResult)
+{
+	CachedFileData.Add(AbsoluteFilePath, LoadResult);
+	if (LoadResult.IsFailure())
+	{
+		FailedLoadFileTimeStamps.Add(AbsoluteFilePath, IFileManager::Get().GetTimeStamp(*AbsoluteFilePath));
+	}
+	else
+	{
+		FailedLoadFileTimeStamps.Remove(AbsoluteFilePath);
+	}
+}
+
+bool UTouchEngineSubsystem::IsCachedFailureOutdated(const FString& AbsoluteFilePath) const
+{
+	const FDateTime* FailedTimeStamp = FailedLoadFileTimeStamps.Find(AbsoluteFilePath);
+	// GetTimeStamp returns FDateTime::MinValue() for a missing file, so a file that appeared counts as changed
+	return FailedTimeStamp && *FailedTimeStamp != IFileManager::Get().GetTimeStamp(*AbsoluteFilePath);
 }
 
 void UTouchEngineSubsystem::LoadPixelFormats(const UTouchEngineInfo* ComponentEngineInfo)
@@ -242,13 +271,14 @@ TFuture<UE::TouchEngine::FCachedToxFileInfo> UTouchEngineSubsystem::EnqueueOrExe
 	
 	TPromise<FCachedToxFileInfo> Promise;
 	TFuture<FCachedToxFileInfo> Future = Promise.GetFuture();
+	FLoadTask Task{ToxAsset, ToxAsset->GetAbsoluteFilePath(), MoveTemp(Promise), LoadTimeoutInSeconds};
 	if (ActiveTask)
 	{
-		TaskQueue.Emplace(FLoadTask{ToxAsset, MoveTemp(Promise), LoadTimeoutInSeconds});
+		TaskQueue.Emplace(MoveTemp(Task));
 	}
 	else
 	{
-		ExecuteLoadTask(FLoadTask{ToxAsset, MoveTemp(Promise), LoadTimeoutInSeconds});
+		ExecuteLoadTask(MoveTemp(Task));
 	}
 
 	return Future;
@@ -258,38 +288,45 @@ void UTouchEngineSubsystem::ExecuteLoadTask(FLoadTask&& LoadTask)
 {
 	using namespace UE::TouchEngine;
 	ActiveTask = MoveTemp(LoadTask);
-	EngineForLoading->LoadTox(*ActiveTask->ToxAsset->GetAbsoluteFilePath(), nullptr, ActiveTask->LoadTimeoutInSeconds)
-		.Next([this](const FTouchLoadResult& LoadResult)
+	EngineForLoading->LoadTox(ActiveTask->AbsoluteFilePath, nullptr, ActiveTask->LoadTimeoutInSeconds)
+		.Next([WeakThis = TWeakObjectPtr<UTouchEngineSubsystem>(this)](const FTouchLoadResult& LoadResult)
 		{
 			check(IsInGameThread());
+			UTouchEngineSubsystem* This = WeakThis.Get();
+			// Deinitialize fails the active task and empties the queue
+			if (!This || !This->ActiveTask.IsSet())
+			{
+				return;
+			}
 
-			// We do not expect this to fire because the only Reset points should be in this if and in Deinitialize()
-			if (ensure(ActiveTask.IsSet()))
 			{
 				const FCachedToxFileInfo FinalResult { LoadResult, false };
-				CachedFileData.Add(ActiveTask->ToxAsset->GetAbsoluteFilePath(), LoadResult);
+				This->CacheLoadResult(This->ActiveTask->AbsoluteFilePath, LoadResult);
 				
 				// This is only safe to call after TE has sent the load success event - which has if it has told us the file is loaded.
-				EngineForLoading->GetSupportedPixelFormats(CachedSupportedPixelFormats);
+				This->EngineForLoading->GetSupportedPixelFormats(This->CachedSupportedPixelFormats);
 				
-				ActiveTask->Promise.EmplaceValue(FinalResult);
+				This->ActiveTask->Promise.EmplaceValue(FinalResult);
 #if WITH_EDITOR
-				ActiveTask->ToxAsset->GetOnToxLoadedThroughSubsystem().Broadcast(ActiveTask->ToxAsset, FinalResult);
+				if (UToxAsset* ToxAsset = This->ActiveTask->ToxAsset.Get())
+				{
+					ToxAsset->GetOnToxLoadedThroughSubsystem().Broadcast(ToxAsset, FinalResult);
+				}
 #endif
-				ActiveTask.Reset();
+				This->ActiveTask.Reset();
 			}
 			
-			if (TaskQueue.Num() > 0)
+			if (This->TaskQueue.Num() > 0)
 			{
-				FLoadTask Task = MoveTemp(TaskQueue[0]);
-				TaskQueue.RemoveAt(0);
-				ExecuteLoadTask(MoveTemp(Task));
+				FLoadTask Task = MoveTemp(This->TaskQueue[0]);
+				This->TaskQueue.RemoveAt(0);
+				This->ExecuteLoadTask(MoveTemp(Task));
 			}
 			else
 			{
 				// If there are no more tasks, prevent the engine locking up rendering resources.
 				// Some .tox files when loaded lock shared hardware resources which we'd block.
-				EngineForLoading->Destroy();
+				This->EngineForLoading->Destroy();
 			}
 		});
 }

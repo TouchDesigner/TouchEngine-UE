@@ -59,7 +59,8 @@ namespace UE::TouchEngine
 		void AddCountMismatchError(const TouchObject<TELinkInfo>& Link, int ExpectedCount, const FString& VarName, const FName& FunctionName);
 		void AddScopeMismatchError(const TouchObject<TELinkInfo>& Link, TEScope ExpectedScope, const FString& VarName, const FName& FunctionName);
 		
-		void OutputMessages_GameThread();
+		/** Forgets the messages already shown, so that the same issue is reported again. Called when a tox file is loaded. */
+		void ClearReportedMessages();
 
 		static FString GetErrorCodeDescription(EErrorType ErrorCode, TEResult Result = TEResultSuccess);
 
@@ -100,8 +101,9 @@ namespace UE::TouchEngine
 		static FMessageLog CreateMessageLog();
 		bool bWasLogOpened = false;
 
-		/** List of errors already triggered to not trigger them again */
+		/** List of errors already triggered to not trigger them again. Messages are added from any thread. */
 		TSet<FLogData> TriggeredErrors;
+		FCriticalSection TriggeredErrorsLock;
 
 		void AddLog(const FLogData& LogData);
 		void OutputLogData_GameThread(const FLogData& LogData);

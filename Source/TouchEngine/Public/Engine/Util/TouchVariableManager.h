@@ -58,12 +58,15 @@ namespace UE::TouchEngine
 		 */
 		UTexture2D* UpdateLinkedTOP(FName ParamName, UTexture2D* Texture);
 		
-		FTouchEngineCHOP GetCHOPOutputSingleSample(const FString& Identifier);
 		FTouchEngineCHOP GetCHOPOutput(const FString& Identifier);
 		UTexture2D* GetTOPOutput(const FString& Identifier);
 		bool GetBooleanOutput(const FString& Identifier);
 		double GetDoubleOutput(const FString& Identifier);
 		int32_t GetIntegerOutput(const FString& Identifier);
+		/** Returns all the values of a Double output, as many as TouchEngine reports for it (for example 3 for an XYZ parameter) */
+		TArray<double> GetDoubleArrayOutput(const FString& Identifier);
+		/** Returns all the values of an Integer output, as many as TouchEngine reports for it */
+		TArray<int32_t> GetIntegerArrayOutput(const FString& Identifier);
 		TouchObject<TEString> GetStringOutput(const FString& Identifier);
 		FTouchDATFull GetTableOutput(const FString& Identifier) const;
 		TArray<FString> GetCHOPChannelNames(const FString& Identifier) const;
@@ -98,15 +101,15 @@ namespace UE::TouchEngine
 		TSharedPtr<FTouchResourceProvider> ResourceProvider;
 		TSharedPtr<FTouchErrorLog> ErrorLog;
 
-		TMap<FString, FTouchEngineCHOPChannel> CHOPChannelOutputs;
 		TMap<FString, FTouchEngineCHOP> CHOPOutputs;
 		TMap<FName, TouchObject<TETexture>> TOPInputs;
 		FCriticalSection TOPInputsLock;
 		TMap<FName, UTexture2D*> TOPOutputs;
 		FCriticalSection TOPOutputsLock;
 
-		/** The FrameID the parameters were last updated */
+		/** The FrameID the parameters were last updated. Written from the TouchEngine thread and read from the game thread, so guarded by LastFrameParameterUpdatedLock */
 		TMap<FString, int64> LastFrameParameterUpdated; //todo: could this be a FName? we would need more guarantees on what names can be given to TouchEngine parameters to ensure no clashes
+		mutable FCriticalSection LastFrameParameterUpdatedLock;
 
 		/**
 		 * Helper Function to call TEInstanceLinkGetInfo and take care of common error logging.

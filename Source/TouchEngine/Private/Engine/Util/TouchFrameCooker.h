@@ -49,6 +49,8 @@ namespace UE::TouchEngine
 		 */
 		void OnFrameFinishedCooking_AnyThread(TEResult Result, bool bInWasFrameDropped, double CookStartTime, double CookEndTime);
 		void CancelCurrentAndNextCooks(ECookFrameResult CookFrameResult = ECookFrameResult::Cancelled);
+		/** Cancels the cooks waiting in the queue, not the one in progress */
+		void CancelPendingCooks();
 		/**
 		 * Cancel the current Frame if it matches the given FrameID
 		 * @param FrameID The FrameID of the Frame to cancel. As parts of the code is asynchronous, this is to ensure we are cancelling the right frame. Pass -1 to cancel the current frame
@@ -64,11 +66,20 @@ namespace UE::TouchEngine
 		/** Gets the last FrameID at which we received some outputs from TouchEngine. Returns -1 if we have not received outputs yet */
 		int64 GetFrameLastUpdated() const { return FrameLastUpdated; }
 
-		bool IsCookingFrame() const { return InProgressFrameCook.IsSet(); }
-		/** returns the FrameID of the current cooking frame, or -1 if no frame is cooking */
-		int64 GetCookingFrameID() const { return InProgressFrameCook.IsSet() ? InProgressFrameCook->FrameData.FrameID : -1; }
+		bool IsCookingFrame() const
+		{
+			FScopeLock Lock(&PendingFrameMutex);
+			return InProgressFrameCook.IsSet();
+		}
+		/** returns the FrameID of the current cooking frame, or -1 if no frame is cooking. Safe to call from the TouchEngine callbacks. */
+		int64 GetCookingFrameID() const
+		{
+			FScopeLock Lock(&CookingFrameDataMutex);
+			return CookingFrameData.FrameID;
+		}
 
-		void ProcessLinkTextureValueChanged_AnyThread(const char* Identifier);
+		/** Called from the TouchEngine link callback of Instance, which is the instance of this cooker */
+		void ProcessLinkTextureValueChanged_AnyThread(TEInstance* Instance, const char* Identifier);
 		void ResetTouchEngineInstance();
 
 	private:
@@ -84,6 +95,10 @@ namespace UE::TouchEngine
 			FDateTime JobStartTime = FDateTime::MinValue();
 			/* As we are waiting for textures to be available in RenderThread before sending the cook to TE, the cook might not have actually started yet */
 			bool bWasJobSentToTouchEngine = false;
+			/** True while TEInstanceStartFrameAtTime is called, outside the lock. TouchEngine has no frame to cancel until it returns. */
+			bool bIsStartingFrame = false;
+			/** Set when a cancel arrives while the frame is starting: the cancel is sent once TEInstanceStartFrameAtTime has returned. */
+			bool bCancelOnceStarted = false;
 			TPromise<FCookFrameResult> PendingCookPromise;
 		};
 		
@@ -93,13 +108,23 @@ namespace UE::TouchEngine
 		FTouchResourceProvider& ResourceProvider;
 		
 		TETimeMode TimeMode = TETimeInternal;
-		int64 AccumulatedTime = 0;
 
 		/** The last frame we receive a successful cook that was not skipped */
 		int64 FrameLastUpdated = -1;
 
-		/** Must be obtained to read or write InProgressFrameCook. */
-		FCriticalSection PendingFrameMutex;
+		/**
+		 * Must be obtained to read or write InProgressFrameCook, InProgressCookResult, PendingCookQueue and TouchEngineInstance.
+		 * The game thread calls TouchEngine while holding it (SendInput), and TouchEngine can then wait for the thread it sends its callbacks from:
+		 * the TouchEngine callbacks must not take it, apart from the end of a frame (OnFrameFinishedCooking_AnyThread), which is ordered with the
+		 * cooks. Never call TEInstanceCancelFrame while holding it.
+		 */
+		mutable FCriticalSection PendingFrameMutex;
+		/** Guards CookingFrameData only. Never held while calling TouchEngine or taking another lock. */
+		mutable FCriticalSection CookingFrameDataMutex;
+		/** A copy of the FrameData of InProgressFrameCook (FrameID -1 when no frame is cooking), for the TouchEngine callbacks */
+		FTouchEngineInputFrameData CookingFrameData;
+		/** Updates CookingFrameData. Called with PendingFrameMutex held, wherever InProgressFrameCook is set or reset. */
+		void SetCookingFrameData(const FTouchEngineInputFrameData& FrameData);
 		/** The cook frame request that is currently in progress if any. */
 		TOptional<FPendingFrameCook> InProgressFrameCook;
 		/** The cook frame result for the frame in progress, if any. */
@@ -107,10 +132,9 @@ namespace UE::TouchEngine
 		
 		/** The next frame cooks to execute after InProgressFrameCook is done. Implemented as Array to have access to size and keep FPendingFrameCook.Promise not shared*/
 		TArray<FPendingFrameCook> PendingCookQueue;
-		FCriticalSection PendingCookQueueMutex;
 
 		/**
-		 * Enqueue the given Cook Request to be processed. There should be a lock to PendingCookQueueMutex before calling this function.
+		 * Enqueue the given Cook Request to be processed. There should be a lock to PendingFrameMutex before calling this function.
 		 * @param CookRequest The Request to enqueue
 		 * @param InputBufferLimit The maximum number of cooks to hold in the queue. The older ones will be cancelled if the queue reach this limit
 		 */

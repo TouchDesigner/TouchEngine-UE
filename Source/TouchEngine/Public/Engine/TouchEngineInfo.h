@@ -66,6 +66,10 @@ public:
 	bool GetBooleanOutput(const FString& Identifier) const;
 	double GetDoubleOutput(const FString& Identifier) const;
 	int32 GetIntegerOutput(const FString& Identifier) const;
+	/** All the values of a Double output with more than one value, such as an XYZ parameter */
+	TArray<double> GetDoubleArrayOutput(const FString& Identifier) const;
+	/** All the values of an Integer output with more than one value */
+	TArray<int32> GetIntegerArrayOutput(const FString& Identifier) const;
 	TouchObject<TEString> GetStringOutput(const FString& Identifier) const;
 
 	int64 GetFrameLastUpdatedForParameter(const FString& Identifier) const;
