@@ -177,7 +177,9 @@ void SOpenableComboBox::OnMenuOpenChanged_Internal(bool bOpen)
 {
 	if (bOpen == false)
 	{
-		if (TListTypeTraits<TSharedPtr<FString>>::IsPtrValid(SelectedItem))
+		// Only commit a selection made while the menu was open. The one from before can be stale (the value may have been
+		// reset or undone since), and committing it when the user closes the menu with Escape would write the old choice back.
+		if (TListTypeTraits<TSharedPtr<FString>>::IsPtrValid(SelectedItem) && SelectedItem != SelectedItemWhenOpened)
 		{
 			// Ensure the ListView selection is set back to the last committed selection
 			ComboListView->SetSelection(SelectedItem, ESelectInfo::OnNavigation);
@@ -196,6 +198,11 @@ void SOpenableComboBox::OnMenuOpenChanged_Internal(bool bOpen)
 
 	}
 	OnMenuOpenChanged.ExecuteIfBound(bOpen);
+	if (bOpen)
+	{
+		// After the delegate, which can change the selection
+		SelectedItemWhenOpened = SelectedItem;
+	}
 }
 
 

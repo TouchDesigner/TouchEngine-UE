@@ -86,6 +86,7 @@ public:
 	 * @param InArgs Declaration used by the SNew() macro to construct this widget.
 	 */
 	void Construct( const FArguments& InArgs );
+	virtual ~SSuggestionComboBox() override;
 
 	/**
 	 * Returns the text string.
@@ -123,7 +124,10 @@ private:
 	void HandleOnMenuOpenChanged(bool bOpen);
 
 	// Holds a flag to prevent recursive calls in UI callbacks.
-	bool IgnoreUIUpdate = false; 
+	bool IgnoreUIUpdate = false;
+
+	/** The OnGlobalFocusChanging binding, removed in the destructor */
+	FDelegateHandle FocusChangingHandle;
 	
 	// Holds the editable text box.
 	TSharedPtr<SEditableTextBox> TextBox;

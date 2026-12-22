@@ -155,6 +155,8 @@ private:
 	FOnSelectionChanged OnSelectionCommitted;
 	/** The item currently selected in the combo box */
 	TSharedPtr<FString> SelectedItem;
+	/** The selected item when the menu opened: closing the menu commits only a different one */
+	TSharedPtr<FString> SelectedItemWhenOpened;
 	/** The search field used for the combox box's contents */
 	TSharedPtr<SEditableTextBox> SearchField;
 	/** The ListView that we pop up; visualized the available options. */

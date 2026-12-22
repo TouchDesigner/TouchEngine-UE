@@ -19,6 +19,7 @@
 #include "Algo/AnyOf.h"
 #include "Blueprint/TouchEngineComponent.h"
 #include "DetailCategoryBuilder.h"
+#include "IPropertyUtilities.h"
 #include "TouchEngineEditorLog.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Images/SThrobber.h"
@@ -225,10 +226,11 @@ namespace UE::TouchEngineEditor::Private
 
 	void FTouchEngineComponentCustomization::OnToxAssetChanged() const
 	{
-		// Here we can only take the ptr as ForceRefreshDetails() checks that the reference is unique.
-		if (IDetailLayoutBuilder* DetailBuilderValuePtr = DetailBuilder.Pin().Get())
+		// Rebuild on the next tick, not now: this runs inside the change of the ToxAsset row, and a rebuild now
+		// destroys the widgets that are still handling that change
+		if (const TSharedPtr<IDetailLayoutBuilder> PinnedDetailBuilder = DetailBuilder.Pin())
 		{
-			DetailBuilderValuePtr->ForceRefreshDetails();
+			PinnedDetailBuilder->GetPropertyUtilities()->RequestForceRefresh();
 		}
 	}
 

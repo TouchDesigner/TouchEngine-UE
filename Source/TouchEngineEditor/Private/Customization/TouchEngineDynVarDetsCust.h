@@ -74,7 +74,24 @@ private:
 
 	uint32 GenerateInputVariables(IDetailGroup& InputGroup, EVarScope ScopeFilter, const FString& ParentIdentifier = "", uint32 StartIndex = 0);
 	uint32 GenerateOutputVariables(IDetailGroup& OutputGroup, const FString& ParentIdentifier = "", uint32 StartIndex = 0);
+	/** Saves the current value of the variable Identifier in PreviousValue, before a widget starts changing it */
 	void SetPreviousValue(FString Identifier);
+	/** @return PreviousValue if it was saved for the variable Identifier, otherwise null. PreviousValue is shared by all the rows. */
+	const FTouchEngineDynamicVariableStruct* GetPreviousValueFor(const FString& Identifier) const
+	{
+		return PreviousValue && PreviousValue->VarIdentifier == Identifier ? PreviousValue.GetPtrOrNull() : nullptr;
+	}
+
+	/** A change to one variable, and the engine to send it to */
+	using FEditFunc = TFunctionRef<void(FTouchEngineDynamicVariableStruct& DynVar, const UTouchEngineInfo* EngineInfo)>;
+	/**
+	 * Applies a change to the variable Identifier as one undoable edit: opens a transaction, notifies the property handle,
+	 * runs Edit, then copies the result to the archetype instances that still had the old value.
+	 * @param ValueBeforeEdit The value from before the edit, when the widget has already changed the variable (slider drag, typed digits).
+	 * The variable is set back to it first, so the transaction saves the right old value.
+	 * @param DescriptionFormat The name of the transaction, with {0} for the variable label. Empty for "Edit {0}".
+	 */
+	void ApplyEdit(const FString& Identifier, FEditFunc Edit, const FTouchEngineDynamicVariableStruct* ValueBeforeEdit = nullptr, const FText& DescriptionFormat = FText::GetEmpty());
 
 	// Handles Filtering incompatible Textures Files from the Selection.
 	static bool OnShouldFilterTexture(const FAssetData& AssetData);
@@ -97,7 +114,13 @@ private:
 	void HandleTextBoxTextCommitted(const FText& NewText, ETextCommit::Type CommitInfo, FString Identifier);
 
 	DECLARE_DELEGATE_TwoParams(FValueChangedCallback, FTouchEngineDynamicVariableStruct&, const UTouchEngineInfo*);
-	void HandleValueChanged(FString Identifier, FValueChangedCallback UpdateValueFunc);
+	/**
+	 * Handles a change the property editor made to a child property of the variable (FloatBufferProperty, StringArrayProperty or
+	 * TextureProperty), inside its own transaction. UpdateValueFunc copies that property into the variable value.
+	 */
+	void HandleChildPropertyChanged(FString Identifier, FValueChangedCallback UpdateValueFunc);
+	/** Binds the handlers of a child property: save the value before the change, then apply the change with UpdateValueFunc */
+	void BindChildPropertyHandlers(const TSharedPtr<IPropertyHandle>& ChildHandle, const FString& Identifier, FValueChangedCallback UpdateValueFunc);
 	
 	/** Callback when struct is filled out */
 	void ToxLoaded();
@@ -146,7 +169,13 @@ void FTouchEngineDynamicVariableStructDetailsCustomization::HandleValueChanged(T
 		InValue = DynVar->GetClampedValue(InValue);
 		if (!DynVar->HasSameValueT(InValue))
 		{
-			DynVar->HandleValueChanged(DynVar->GetClampedValue(InValue), TouchEngineComponent->EngineInfo);
+			// Typed digits, arrow keys and the mouse wheel change the value here, before any commit. A slider drag has already
+			// saved the old value in OnBeginSliderMovement. Save it now otherwise, so the commit records the change as one edit.
+			if (!GetPreviousValueFor(Identifier))
+			{
+				PreviousValue = *DynVar;
+			}
+			DynVar->HandleValueChanged(InValue, TouchEngineComponent->EngineInfo);
 		}
 	}
 }
@@ -158,40 +187,31 @@ void FTouchEngineDynamicVariableStructDetailsCustomization::HandleValueCommitted
 	{
 		PreviousValue.Reset();
 	};
-	
+
 	FTouchEngineDynamicVariableStruct* DynVar;
 	TSharedPtr<IPropertyHandle> DynVarHandle;
 	if (!GetDynamicVariableByIdentifier(Identifier, DynVar, DynVarHandle))
 	{
 		return;
 	}
-	
+
 	InValue = DynVar->GetClampedValue(InValue);
-	const bool ValueChanged = !(PreviousValue ? PreviousValue->HasSameValueT(InValue) : DynVar->HasSameValueT(InValue));
-	if (!ValueChanged)
+	// Set when a drag or typed digits already changed the variable: the edit counts from that value
+	const FTouchEngineDynamicVariableStruct* ValueBeforeEdit = GetPreviousValueFor(Identifier);
+	if (ValueBeforeEdit ? ValueBeforeEdit->HasSameValueT(InValue) : DynVar->HasSameValueT(InValue))
 	{
+		// No edit overall, but the variable can still hold a value from in between (digits typed, then Escape): put the committed one back
+		if (!DynVar->HasSameValueT(InValue))
+		{
+			DynVar->HandleValueChanged(InValue, TouchEngineComponent->EngineInfo);
+		}
 		return;
 	}
 
-	if (!PreviousValue) // If we don't have a previous value, the slider was not used so the current value of the DynVar will change to InValue
+	ApplyEdit(Identifier, [InValue](FTouchEngineDynamicVariableStruct& Var, const UTouchEngineInfo* EngineInfo)
 	{
-		PreviousValue = *DynVar;
-	}
-	else
-	{
-		// If we do have a previous value, the slider was used and the current value of the DynVar has already changed from when the slider started to be used.
-		// we reset the value of the DynVar before calling all the events
-		DynVar->SetValue(PreviousValue.GetPtrOrNull());
-	}
-	
-	GEditor->BeginTransaction(FText::FromString(FString::Printf(TEXT("Edit %s"), *Identifier)));
-	DynVarHandle->NotifyPreChange();
-	
-	DynVar->HandleValueChanged(InValue, TouchEngineComponent->EngineInfo);
-	UpdateDynVarInstances(TouchEngineComponent.Get(), PreviousValue.GetValue(), *DynVar);
-	
-	DynVarHandle->NotifyPostChange(EPropertyChangeType::ValueSet);
-	GEditor->EndTransaction();
+		Var.HandleValueChanged(InValue, EngineInfo);
+	}, ValueBeforeEdit);
 }
 
 template <typename T>
@@ -204,6 +224,11 @@ void FTouchEngineDynamicVariableStructDetailsCustomization::HandleValueChangedWi
 		InValue = DynVar->GetClampedValue(InValue, Index);
 		if (!DynVar->HasSameValueT(InValue, Index))
 		{
+			// See HandleValueChanged: save the old value on the first change that is not part of a slider drag
+			if (!GetPreviousValueFor(Identifier))
+			{
+				PreviousValue = *DynVar;
+			}
 			DynVar->HandleValueChangedWithIndex(InValue, Index, TouchEngineComponent->EngineInfo);
 		}
 	}
@@ -216,40 +241,30 @@ void FTouchEngineDynamicVariableStructDetailsCustomization::HandleValueCommitted
 	{
 		PreviousValue.Reset();
 	};
-	
+
 	FTouchEngineDynamicVariableStruct* DynVar;
 	TSharedPtr<IPropertyHandle> DynVarHandle;
 	if (!GetDynamicVariableByIdentifier(Identifier, DynVar, DynVarHandle))
 	{
 		return;
 	}
-	
+
 	InValue = DynVar->GetClampedValue(InValue, Index);
-	const bool ValueChanged = !(PreviousValue ? PreviousValue->HasSameValueT(InValue, Index) : DynVar->HasSameValueT(InValue, Index));
-	if (!ValueChanged)
+	// See HandleValueCommitted
+	const FTouchEngineDynamicVariableStruct* ValueBeforeEdit = GetPreviousValueFor(Identifier);
+	if (ValueBeforeEdit ? ValueBeforeEdit->HasSameValueT(InValue, Index) : DynVar->HasSameValueT(InValue, Index))
 	{
+		if (!DynVar->HasSameValueT(InValue, Index))
+		{
+			DynVar->HandleValueChangedWithIndex(InValue, Index, TouchEngineComponent->EngineInfo);
+		}
 		return;
 	}
 
-	if (!PreviousValue) // If we don't have a previous value, the slider was not used so the current value of the DynVar will change to InValue
+	ApplyEdit(Identifier, [InValue, Index](FTouchEngineDynamicVariableStruct& Var, const UTouchEngineInfo* EngineInfo)
 	{
-		PreviousValue = *DynVar;
-	}
-	else
-	{
-		// If we do have a previous value, the slider was used and the current value of the DynVar has already changed from when the slider started to be used.
-		// we reset the value of the DynVar before calling all the events
-		DynVar->SetValue(PreviousValue.GetPtrOrNull());
-	}
-	
-	GEditor->BeginTransaction(FText::FromString(FString::Printf(TEXT("Edit %s"), *Identifier)));
-	DynVarHandle->NotifyPreChange();
-	
-	DynVar->HandleValueChangedWithIndex(InValue, Index, TouchEngineComponent->EngineInfo);
-	UpdateDynVarInstances(TouchEngineComponent.Get(), PreviousValue.GetValue(), *DynVar);
-	
-	DynVarHandle->NotifyPostChange(EPropertyChangeType::ValueSet);
-	GEditor->EndTransaction();
+		Var.HandleValueChangedWithIndex(InValue, Index, EngineInfo);
+	}, ValueBeforeEdit);
 }
 
 template <typename T>

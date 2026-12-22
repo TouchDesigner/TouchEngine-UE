@@ -35,6 +35,32 @@
 
 #define LOCTEXT_NAMESPACE "TouchEngineDynamicVariableDetailsCustomization"
 
+namespace UE::TouchEngineEditor::Private
+{
+	/**
+	 * Disables Slate throttling while a menu is open, so the component keeps ticking. Held by the menu's open-changed handler:
+	 * if the widget is destroyed while its menu is open, the close event never comes, and the destructor balances the count.
+	 */
+	struct FMenuThrottleGuard
+	{
+		bool bThrottleDisabled = false;
+
+		void SetMenuOpen(bool bOpen)
+		{
+			if (bOpen != bThrottleDisabled)
+			{
+				FSlateThrottleManager::Get().DisableThrottle(bOpen);
+				bThrottleDisabled = bOpen;
+			}
+		}
+
+		~FMenuThrottleGuard()
+		{
+			SetMenuOpen(false);
+		}
+	};
+}
+
 FTouchEngineDynamicVariableStructDetailsCustomization::~FTouchEngineDynamicVariableStructDetailsCustomization()
 {
 	if (TouchEngineComponent.IsValid())
@@ -106,7 +132,7 @@ void FTouchEngineDynamicVariableStructDetailsCustomization::CustomizeChildren(TS
 
 FTouchEngineDynamicVariableContainer* FTouchEngineDynamicVariableStructDetailsCustomization::GetDynamicVariables() const
 {
-	if (DynamicVariablePropertyHandle->IsValidHandle())
+	if (DynamicVariablePropertyHandle && DynamicVariablePropertyHandle->IsValidHandle())
 	{
 		TArray<void*> RawData;
 		DynamicVariablePropertyHandle->AccessRawData(RawData);
@@ -121,8 +147,9 @@ FTouchEngineDynamicVariableContainer* FTouchEngineDynamicVariableStructDetailsCu
 bool FTouchEngineDynamicVariableStructDetailsCustomization::GetDynamicVariableByIdentifier(const FString& Identifier, FTouchEngineDynamicVariableStruct*& DynVar, TSharedPtr<IPropertyHandle>& VarHandle) const
 {
 	DynVar = nullptr; // Callers declare it uninitialized and some read it when this returns false
+	// Not an ensure: Slate getters keep calling this after the handle goes stale (the panel is being rebuilt), which is expected
 	FTouchEngineDynamicVariableContainer* DynVars = GetDynamicVariables();
-	if (ensure(DynVars) && TouchEngineComponent.IsValid())
+	if (DynVars && TouchEngineComponent.IsValid())
 	{
 		if (const FDynVarData* Data = DynamicVariablesData.Find(Identifier))
 		{
@@ -209,7 +236,7 @@ uint32 FTouchEngineDynamicVariableStructDetailsCustomization::GenerateInputVaria
 					[
 						SNew(SCheckBox)
 						.OnCheckStateChanged(this, &FTouchEngineDynamicVariableStructDetailsCustomization::HandleChecked, DynVar->VarIdentifier)
-						.IsChecked_Raw(this, &FTouchEngineDynamicVariableStructDetailsCustomization::GetValueAsCheckState, DynVar->VarIdentifier)
+						.IsChecked(this, &FTouchEngineDynamicVariableStructDetailsCustomization::GetValueAsCheckState, DynVar->VarIdentifier)
 					];
 				break;
 			}
@@ -260,19 +287,17 @@ uint32 FTouchEngineDynamicVariableStructDetailsCustomization::GenerateInputVaria
 			{
 				if (!DynVar->bIsArray)
 				{
-					FDetailWidgetRow& Row = GenerateNumericInputForProperty<float>(InputGroup, DynVarHandle, DynVar, ResetToDefault);
+					GenerateNumericInputForProperty<float>(InputGroup, DynVarHandle, DynVar, ResetToDefault);
+					break;
 				}
+				// Float arrays are edited like CHOP inputs, as a float buffer. The parser does not create Float variables today.
 			}
+			[[fallthrough]];
 		case EVarType::CHOP:
 			{
 				const TSharedPtr<IPropertyHandle> FloatsHandle = DynVarHandle->GetChildHandle(GET_MEMBER_NAME_CHECKED(FTouchEngineDynamicVariableStruct, FloatBufferProperty));
-
-				const FSimpleDelegate OnValueChanged = FSimpleDelegate::CreateRaw(this, &FTouchEngineDynamicVariableStructDetailsCustomization::HandleValueChanged,
-				                                                                  DynVar->VarIdentifier,
-				                                                                  FValueChangedCallback::CreateLambda([](FTouchEngineDynamicVariableStruct& DynVar, const UTouchEngineInfo* EngineInfo) { DynVar.HandleFloatBufferChanged(EngineInfo); })
-				);
-				FloatsHandle->SetOnPropertyValueChanged(OnValueChanged);
-				FloatsHandle->SetOnChildPropertyValueChanged(OnValueChanged);
+				BindChildPropertyHandlers(FloatsHandle, DynVar->VarIdentifier,
+					FValueChangedCallback::CreateLambda([](FTouchEngineDynamicVariableStruct& DynVar, const UTouchEngineInfo* EngineInfo) { DynVar.HandleFloatBufferChanged(EngineInfo); }));
 
 				InputGroup.AddPropertyRow(FloatsHandle.ToSharedRef())
 				          .ToolTip(DynVar->GetTooltip())
@@ -299,9 +324,9 @@ uint32 FTouchEngineDynamicVariableStructDetailsCustomization::GenerateInputVaria
 								SNew(SEditableTextBox)
 								.ClearKeyboardFocusOnCommit(false)
 								.IsEnabled(true)
-								.OnTextCommitted_Raw(this, &FTouchEngineDynamicVariableStructDetailsCustomization::HandleTextBoxTextCommitted, DynVar->VarIdentifier)
+								.OnTextCommitted(this, &FTouchEngineDynamicVariableStructDetailsCustomization::HandleTextBoxTextCommitted, DynVar->VarIdentifier)
 								.SelectAllTextOnCommit(true)
-								.Text_Raw(this, &FTouchEngineDynamicVariableStructDetailsCustomization::GetValueAsFText, DynVar->VarIdentifier)
+								.Text(this, &FTouchEngineDynamicVariableStructDetailsCustomization::GetValueAsFText, DynVar->VarIdentifier)
 							];
 					}
 					else
@@ -312,13 +337,8 @@ uint32 FTouchEngineDynamicVariableStructDetailsCustomization::GenerateInputVaria
 				else
 				{
 					TSharedPtr<IPropertyHandle> StringHandle = DynVarHandle->GetChildHandle(GET_MEMBER_NAME_CHECKED(FTouchEngineDynamicVariableStruct, StringArrayProperty));
-
-					const FSimpleDelegate OnValueChanged = FSimpleDelegate::CreateRaw(this, &FTouchEngineDynamicVariableStructDetailsCustomization::HandleValueChanged,
-					                                                                  DynVar->VarIdentifier,
-					                                                                  FValueChangedCallback::CreateLambda([](FTouchEngineDynamicVariableStruct& DynVar, const UTouchEngineInfo* EngineInfo) { DynVar.HandleStringArrayChanged(EngineInfo); })
-					);
-					StringHandle->SetOnPropertyValueChanged(OnValueChanged);
-					StringHandle->SetOnChildPropertyValueChanged(OnValueChanged);
+					BindChildPropertyHandlers(StringHandle, DynVar->VarIdentifier,
+						FValueChangedCallback::CreateLambda([](FTouchEngineDynamicVariableStruct& DynVar, const UTouchEngineInfo* EngineInfo) { DynVar.HandleStringArrayChanged(EngineInfo); }));
 
 					InputGroup.AddPropertyRow(StringHandle.ToSharedRef())
 					          .ToolTip(DynVar->GetTooltip())
@@ -332,12 +352,8 @@ uint32 FTouchEngineDynamicVariableStructDetailsCustomization::GenerateInputVaria
 					.ShowPropertyButtons(false)
 					.CustomWidget();
 				TSharedPtr<IPropertyHandle> TextureHandle = DynVarHandle->GetChildHandle(GET_MEMBER_NAME_CHECKED(FTouchEngineDynamicVariableStruct, TextureProperty));
-				TextureHandle->SetOnPropertyValueChanged(
-					FSimpleDelegate::CreateRaw(this, &FTouchEngineDynamicVariableStructDetailsCustomization::HandleValueChanged,
-					                           DynVar->VarIdentifier,
-					                           FValueChangedCallback::CreateLambda([](FTouchEngineDynamicVariableStruct& DynVar, const UTouchEngineInfo* EngineInfo) { DynVar.HandleTextureChanged(EngineInfo); })
-					)
-				);
+				BindChildPropertyHandlers(TextureHandle, DynVar->VarIdentifier,
+					FValueChangedCallback::CreateLambda([](FTouchEngineDynamicVariableStruct& DynVar, const UTouchEngineInfo* EngineInfo) { DynVar.HandleTextureChanged(EngineInfo); }));
 
 				// check for strange state world Property details panel can be in
 				if (DynVar->TextureProperty == nullptr && DynVar->Value)
@@ -403,12 +419,11 @@ void FTouchEngineDynamicVariableStructDetailsCustomization::ResetToDefaultHandle
 	{
 		if( DynVar->CanResetToDefault()) // needed to ensure we are not re-setting the same value
 		{
-			GEditor->BeginTransaction(FText::FromString(FString::Printf(TEXT("Reset to Default %s"), *DynVar->VarLabel)));
-			DynVarHandle->NotifyPreChange();
-			DynVar->ResetToDefault();
-			DynVar->SetFrameLastUpdatedFromNextCookFrame(TouchEngineComponent->EngineInfo);
-			DynVarHandle->NotifyPostChange(EPropertyChangeType::ValueSet);
-			GEditor->EndTransaction();
+			ApplyEdit(Identifier, [](FTouchEngineDynamicVariableStruct& Var, const UTouchEngineInfo* EngineInfo)
+			{
+				Var.ResetToDefault();
+				Var.SetFrameLastUpdatedFromNextCookFrame(EngineInfo);
+			}, nullptr, LOCTEXT("ResetVariable", "Reset to Default {0}"));
 		}
 	}
 }
@@ -420,12 +435,11 @@ void FTouchEngineDynamicVariableStructDetailsCustomization::ResetToDefaultHandle
 	{
 		if( DynVar->CanResetToDefault(Index)) // needed to ensure we are not re-setting the same value
 		{
-			GEditor->BeginTransaction(FText::FromString(FString::Printf(TEXT("Reset to Default %s"), *DynVar->VarLabel)));
-			DynVarHandle->NotifyPreChange();
-			DynVar->ResetToDefault(Index);
-			DynVar->SetFrameLastUpdatedFromNextCookFrame(TouchEngineComponent->EngineInfo);
-			DynVarHandle->NotifyPostChange(EPropertyChangeType::ValueSet);
-			GEditor->EndTransaction();
+			ApplyEdit(Identifier, [Index](FTouchEngineDynamicVariableStruct& Var, const UTouchEngineInfo* EngineInfo)
+			{
+				Var.ResetToDefault(Index);
+				Var.SetFrameLastUpdatedFromNextCookFrame(EngineInfo);
+			}, nullptr, LOCTEXT("ResetVariable", "Reset to Default {0}"));
 		}
 	}
 }
@@ -452,13 +466,17 @@ FDetailWidgetRow& FTouchEngineDynamicVariableStructDetailsCustomization::Generat
 			DynVar->VarType == EVarType::String ? INVTEXT("{0} = '{1}' [{2}]") : INVTEXT("{0} [{2}]"), Args)));
 	}
 
+	// The opening handler needs the combo, which only exists once the row is built
+	TSharedRef<TWeakPtr<SOpenableComboBox>> WeakComboBox = MakeShared<TWeakPtr<SOpenableComboBox>>();
+	TSharedPtr<SOpenableComboBox> ComboBox;
+
 	Row.NameContent()
 		[
 			VarHandle->CreatePropertyNameWidget(FText::FromString(DynVar->VarLabel), DynVar->GetTooltip())
 		]
 		.ValueContent()
 		[
-			SNew(SOpenableComboBox) // We needed to use this to have events when the dropdown is opened or closed to handle Throttling
+			SAssignNew(ComboBox, SOpenableComboBox) // We needed to use this to have events when the dropdown is opened or closed to handle Throttling
 			.Content()
 			[
 				SNew( STextBlock ) // current value
@@ -507,6 +525,29 @@ FDetailWidgetRow& FTouchEngineDynamicVariableStructDetailsCustomization::Generat
 						.Text( FText::FromString(*InItem) )
 						.ToolTip(RichToolTips.IsValidIndex(Index) ? RichToolTips[Index] : nullptr);
 			})
+			.OnComboBoxOpening_Lambda([WeakComboBox, ComboItems, ThisWeak, Identifier = DynVar->VarIdentifier]()
+			{
+				// Start from the current value: the last choice made in this combo is stale after a reset, an undo or a Blueprint change
+				FTouchEngineDynamicVariableStruct* DynVar = nullptr;
+				TSharedPtr<IPropertyHandle> DynVarHandle;
+				const TSharedPtr<SOpenableComboBox> Combo = WeakComboBox->Pin();
+				if (Combo && GetDynamicVariableByIdentifierWeak(ThisWeak, Identifier, DynVar, DynVarHandle))
+				{
+					const FString CurrentValue = DynVar->GetValueAsString();
+					const int32 Index = DynVar->DropDownData.IndexOfByPredicate([&CurrentValue](const FTouchEngineDynamicVariableStruct::FDropDownEntry& Entry)
+					{
+						return Entry.Value == CurrentValue;
+					});
+					if (ComboItems->IsValidIndex(Index))
+					{
+						Combo->SetSelectedItem((*ComboItems)[Index]);
+					}
+					else
+					{
+						Combo->ClearSelection();
+					}
+				}
+			})
 			.OnSelectionCommitted_Lambda([ComboItems, ThisWeak, Identifier = DynVar->VarIdentifier](TSharedPtr<FString> ProposedSelection, ESelectInfo::Type SelectInfo)
 			{
 				const int32 Index = ProposedSelection.IsValid() ? ComboItems->IndexOfByKey(ProposedSelection) : -1;
@@ -516,42 +557,22 @@ FDetailWidgetRow& FTouchEngineDynamicVariableStructDetailsCustomization::Generat
 					TSharedPtr<IPropertyHandle> DynVarHandle;
 					if (const TSharedPtr<FTouchEngineDynamicVariableStructDetailsCustomization> SharedThis = GetDynamicVariableByIdentifierWeak(ThisWeak, Identifier, DynVar, DynVarHandle))
 					{
-						if (DynVar->VarType == EVarType::Int)
+						if (DynVar->VarType == EVarType::Int && !DynVar->HasSameValueT(Index))
 						{
-							const bool bHasSameValue = DynVar->HasSameValueT(Index);
-							if (!bHasSameValue)
+							SharedThis->ApplyEdit(Identifier, [Index](FTouchEngineDynamicVariableStruct& Var, const UTouchEngineInfo* EngineInfo)
 							{
-								SharedThis->PreviousValue = *DynVar;
-								GEditor->BeginTransaction(FText::FromString(FString::Printf(TEXT("Edit %s"), *Identifier)));
-								DynVarHandle->NotifyPreChange();
-								DynVar->HandleValueChanged(Index, SharedThis->TouchEngineComponent->EngineInfo);
-								SharedThis->UpdateDynVarInstances(SharedThis->TouchEngineComponent.Get(), *SharedThis->PreviousValue, *DynVar);
-								DynVarHandle->NotifyPostChange(EPropertyChangeType::ValueSet);
-								GEditor->EndTransaction();
-								SharedThis->PreviousValue.Reset();
-							}
+								Var.HandleValueChanged(Index, EngineInfo);
+							});
 						}
 					}
 				}
 			})
-			.OnMenuOpenChanged_Lambda([ThisWeak, Identifier = DynVar->VarIdentifier](bool bOpen)
+			.OnMenuOpenChanged_Lambda([ThrottleGuard = MakeShared<UE::TouchEngineEditor::Private::FMenuThrottleGuard>()](bool bOpen)
 			{
-				FSlateThrottleManager::Get().DisableThrottle(bOpen);
-				FTouchEngineDynamicVariableStruct* DynVar;
-				TSharedPtr<IPropertyHandle> DynVarHandle;
-				if (const TSharedPtr<FTouchEngineDynamicVariableStructDetailsCustomization> SharedThis = GetDynamicVariableByIdentifierWeak(ThisWeak, Identifier, DynVar, DynVarHandle))
-				{
-					if (bOpen)
-					{
-						SharedThis->PreviousValue = *DynVar;
-					}
-					else
-					{
-						SharedThis->PreviousValue.Reset();
-					}
-				}
+				ThrottleGuard->SetMenuOpen(bOpen);
 			})
 		];
+	*WeakComboBox = ComboBox;
 
 	return Row;
 }
@@ -596,21 +617,20 @@ FDetailWidgetRow& FTouchEngineDynamicVariableStructDetailsCustomization::Generat
 				{
 					if (DynVar->VarType == EVarType::String)
 					{
-						const bool bHasSameValue = DynVar->HasSameValueT(InNewText.ToString());
-						if (!bHasSameValue)
+						// The box shows the label of a menu entry, and commits on every focus loss: compare the value it stands for,
+						// not the label, or each focus loss records an edit and sends the value again
+						const FString NewText = InNewText.ToString();
+						const FTouchEngineDynamicVariableStruct::FDropDownEntry* EntryPtr = DynVar->DropDownData.FindByPredicate([&NewText](const FTouchEngineDynamicVariableStruct::FDropDownEntry& Entry)
 						{
-							SharedThis->PreviousValue = *DynVar;
-							GEditor->BeginTransaction(FText::FromString(FString::Printf(TEXT("Edit %s"), *Identifier)));
-							DynVarHandle->NotifyPreChange();
-							const FTouchEngineDynamicVariableStruct::FDropDownEntry* EntryPtr = DynVar->DropDownData.FindByPredicate([&InNewText](const FTouchEngineDynamicVariableStruct::FDropDownEntry& Entry)
+							return Entry.Label == NewText;
+						});
+						const FString NewValue = EntryPtr ? EntryPtr->Value : NewText;
+						if (!DynVar->HasSameValueT(NewValue))
+						{
+							SharedThis->ApplyEdit(Identifier, [&NewValue](FTouchEngineDynamicVariableStruct& Var, const UTouchEngineInfo* EngineInfo)
 							{
-								return Entry.Label == InNewText.ToString();
+								Var.HandleValueChanged(NewValue, EngineInfo);
 							});
-							DynVar->HandleValueChanged(EntryPtr ? EntryPtr->Value : InNewText.ToString(), SharedThis->TouchEngineComponent->EngineInfo);
-							SharedThis->UpdateDynVarInstances(SharedThis->TouchEngineComponent.Get(), *SharedThis->PreviousValue, *DynVar);
-							DynVarHandle->NotifyPostChange(EPropertyChangeType::ValueSet);
-							GEditor->EndTransaction();
-							SharedThis->PreviousValue.Reset();
 						}
 					}
 				}
@@ -656,9 +676,9 @@ FDetailWidgetRow& FTouchEngineDynamicVariableStructDetailsCustomization::Generat
 							return ComboBox ? ComboBox->GetText() : FText{};
 						});
 			})
-			.OnMenuOpenChanged_Lambda([ThisWeak, Identifier = DynVar->VarIdentifier](bool bOpen)
+			.OnMenuOpenChanged_Lambda([ThrottleGuard = MakeShared<UE::TouchEngineEditor::Private::FMenuThrottleGuard>()](bool bOpen)
 			{
-				FSlateThrottleManager::Get().DisableThrottle(bOpen);
+				ThrottleGuard->SetMenuOpen(bOpen);
 			})
 		];
 
@@ -764,18 +784,13 @@ IDetailGroup& FTouchEngineDynamicVariableStructDetailsCustomization::GenerateCol
 						const FLinearColor SelectedColor = DynVar->GetValueAsLinearColor();
 						if (!SelectedColor.Equals(InitialColor)) // Error-tolerant comparison
 						{
-							// we reset the value of the DynVar before calling all the events
-							DynVar->SetValue(InitialColor);
-
-							const FTouchEngineDynamicVariableStruct PreviousValue = *DynVar;
-							GEditor->BeginTransaction(FText::Format(LOCTEXT("SetColorProperty", "Edit {0}"), FText::FromString(DynVar->VarLabel)));
-							DynVarHandle->NotifyPreChange();
-							
-							DynVar->SetValue(SelectedColor);
-							SharedThis->UpdateDynVarInstances(SharedThis->TouchEngineComponent.Get(), PreviousValue, *DynVar);
-							
-							DynVarHandle->NotifyPostChange(EPropertyChangeType::ValueSet);
-							GEditor->EndTransaction();
+							// The picker already sent each color to TouchEngine while picking: record the whole pick as one edit
+							FTouchEngineDynamicVariableStruct ValueBeforePicking = *DynVar;
+							ValueBeforePicking.SetValue(InitialColor);
+							SharedThis->ApplyEdit(Identifier, [SelectedColor](FTouchEngineDynamicVariableStruct& Var, const UTouchEngineInfo*)
+							{
+								Var.SetValue(SelectedColor);
+							}, &ValueBeforePicking);
 						}
 					}
 					if (FPaths::FileExists(GEditorPerProjectIni)) // reset to the original value
@@ -925,13 +940,8 @@ uint32 FTouchEngineDynamicVariableStructDetailsCustomization::GenerateOutputVari
 			}
 		case EVarType::Texture:
 			{
+				// Read-only: TouchEngine sets output textures, so there is no change handler (it would send the texture as an input)
 				const TSharedPtr<IPropertyHandle> TextureHandle = DynVarHandle->GetChildHandle(GET_MEMBER_NAME_CHECKED(FTouchEngineDynamicVariableStruct, TextureProperty));
-				TextureHandle->SetOnPropertyValueChanged(
-					FSimpleDelegate::CreateRaw(this, &FTouchEngineDynamicVariableStructDetailsCustomization::HandleValueChanged,
-						DynVar->VarIdentifier,
-						FValueChangedCallback::CreateLambda([](FTouchEngineDynamicVariableStruct& DynVar, const UTouchEngineInfo* EngineInfo){ DynVar.HandleTextureChanged(EngineInfo); })
-					)
-				);
 
 				const TSharedRef<SObjectPropertyEntryBox> TextureWidget = SNew(SObjectPropertyEntryBox)
 					.OnShouldFilterAsset_Lambda([](FAssetData AssetData){ return true; })
@@ -1021,23 +1031,40 @@ TSharedRef<SWidget> FTouchEngineDynamicVariableStructDetailsCustomization::Creat
 	return StructPropertyHandle->CreatePropertyNameWidget(FText::FromString(Name), Tooltip);
 }
 
-void FTouchEngineDynamicVariableStructDetailsCustomization::HandleChecked(ECheckBoxState InState, FString Identifier)
+void FTouchEngineDynamicVariableStructDetailsCustomization::ApplyEdit(const FString& Identifier, FEditFunc Edit, const FTouchEngineDynamicVariableStruct* ValueBeforeEdit, const FText& DescriptionFormat)
 {
 	FTouchEngineDynamicVariableStruct* DynVar;
 	TSharedPtr<IPropertyHandle> DynVarHandle;
-	if (GetDynamicVariableByIdentifier(Identifier, DynVar, DynVarHandle))
+	if (!GetDynamicVariableByIdentifier(Identifier, DynVar, DynVarHandle))
 	{
-		// Without a transaction, the change marks the asset dirty but Ctrl+Z undoes the previous unrelated edit instead
-		const FScopedTransaction Transaction(FText::Format(LOCTEXT("SetBoolProperty", "Edit {0}"), FText::FromString(DynVar->VarLabel)));
-		DynVarHandle->NotifyPreChange();
-
-		const FTouchEngineDynamicVariableStruct OldValue = *DynVar;
-		DynVar->SetValue(InState == ECheckBoxState::Checked);
-		DynVar->SetFrameLastUpdatedFromNextCookFrame(TouchEngineComponent->EngineInfo);
-		UpdateDynVarInstances(TouchEngineComponent.Get(), OldValue, *DynVar);
-
-		DynVarHandle->NotifyPostChange(EPropertyChangeType::ValueSet);
+		return;
 	}
+
+	// A copy: ValueBeforeEdit can point at PreviousValue, which the callers reset
+	const FTouchEngineDynamicVariableStruct OldValue = ValueBeforeEdit ? *ValueBeforeEdit : *DynVar;
+	if (ValueBeforeEdit)
+	{
+		// The widget already changed the variable: set the old value back before NotifyPreChange saves the component in the transaction
+		DynVar->SetValue(&OldValue);
+	}
+
+	// Without a transaction, the change marks the asset dirty but Ctrl+Z undoes the previous unrelated edit instead
+	const FScopedTransaction Transaction(FText::Format(DescriptionFormat.IsEmpty() ? LOCTEXT("EditVariable", "Edit {0}") : DescriptionFormat, FText::FromString(DynVar->VarLabel)));
+	DynVarHandle->NotifyPreChange();
+
+	Edit(*DynVar, TouchEngineComponent->EngineInfo);
+	UpdateDynVarInstances(TouchEngineComponent.Get(), OldValue, *DynVar);
+
+	DynVarHandle->NotifyPostChange(EPropertyChangeType::ValueSet);
+}
+
+void FTouchEngineDynamicVariableStructDetailsCustomization::HandleChecked(ECheckBoxState InState, FString Identifier)
+{
+	ApplyEdit(Identifier, [InState](FTouchEngineDynamicVariableStruct& Var, const UTouchEngineInfo* EngineInfo)
+	{
+		Var.SetValue(InState == ECheckBoxState::Checked);
+		Var.SetFrameLastUpdatedFromNextCookFrame(EngineInfo);
+	});
 }
 
 void FTouchEngineDynamicVariableStructDetailsCustomization::HandleTextBoxTextCommitted(const FText& NewText, ETextCommit::Type CommitInfo, FString Identifier)
@@ -1051,30 +1078,49 @@ void FTouchEngineDynamicVariableStructDetailsCustomization::HandleTextBoxTextCom
 		{
 			return;
 		}
-		// Without a transaction, the change marks the asset dirty but Ctrl+Z undoes the previous unrelated edit instead
-		const FScopedTransaction Transaction(FText::Format(LOCTEXT("SetStringProperty", "Edit {0}"), FText::FromString(DynVar->VarLabel)));
-		DynVarHandle->NotifyPreChange();
-
-		const FTouchEngineDynamicVariableStruct OldValue = *DynVar;
-		DynVar->HandleTextBoxTextCommitted(NewText, TouchEngineComponent->EngineInfo);
-		UpdateDynVarInstances(TouchEngineComponent.Get(), OldValue, *DynVar);
-		
-		DynVarHandle->NotifyPostChange(EPropertyChangeType::ValueSet);
+		ApplyEdit(Identifier, [&NewText](FTouchEngineDynamicVariableStruct& Var, const UTouchEngineInfo* EngineInfo)
+		{
+			Var.HandleTextBoxTextCommitted(NewText, EngineInfo);
+		});
 	}
 }
 
-void FTouchEngineDynamicVariableStructDetailsCustomization::HandleValueChanged(FString Identifier, FValueChangedCallback UpdateValueFunc)
+void FTouchEngineDynamicVariableStructDetailsCustomization::BindChildPropertyHandlers(const TSharedPtr<IPropertyHandle>& ChildHandle, const FString& Identifier, FValueChangedCallback UpdateValueFunc)
 {
+	if (!ChildHandle)
+	{
+		return;
+	}
+	// The array handles fire the child events for element edits, and their own events for add, remove and clear
+	const FSimpleDelegate OnPreChange = FSimpleDelegate::CreateSP(this, &FTouchEngineDynamicVariableStructDetailsCustomization::SetPreviousValue, Identifier);
+	ChildHandle->SetOnPropertyValuePreChange(OnPreChange);
+	ChildHandle->SetOnChildPropertyValuePreChange(OnPreChange);
+
+	const FSimpleDelegate OnChanged = FSimpleDelegate::CreateSP(this, &FTouchEngineDynamicVariableStructDetailsCustomization::HandleChildPropertyChanged, Identifier, UpdateValueFunc);
+	ChildHandle->SetOnPropertyValueChanged(OnChanged);
+	ChildHandle->SetOnChildPropertyValueChanged(OnChanged);
+}
+
+void FTouchEngineDynamicVariableStructDetailsCustomization::HandleChildPropertyChanged(FString Identifier, FValueChangedCallback UpdateValueFunc)
+{
+	ON_SCOPE_EXIT
+	{
+		PreviousValue.Reset();
+	};
+
 	FTouchEngineDynamicVariableStruct* DynVar;
 	TSharedPtr<IPropertyHandle> DynVarHandle;
 	if (GetDynamicVariableByIdentifier(Identifier, DynVar, DynVarHandle))
 	{
-		DynVarHandle->NotifyPreChange(); //todo: the value has already changed here
+		// The property editor has already written the child property, inside the transaction it keeps open while it notifies us, and
+		// the pre-change handler saved the variable before that write. Without it (an interactive change after the first step),
+		// the variable value is still the old one here: only the child property has changed.
+		const FTouchEngineDynamicVariableStruct* ValueBeforeEdit = GetPreviousValueFor(Identifier);
+		const FTouchEngineDynamicVariableStruct OldValue = ValueBeforeEdit ? *ValueBeforeEdit : *DynVar;
 
-		const FTouchEngineDynamicVariableStruct OldValue = *DynVar; //todo: the value has already been updated at this point, this code should be reviewed
+		DynVarHandle->NotifyPreChange();
 		UpdateValueFunc.Execute(*DynVar, TouchEngineComponent->EngineInfo);
 		UpdateDynVarInstances(TouchEngineComponent.Get(), OldValue, *DynVar);
-
 		DynVarHandle->NotifyPostChange(EPropertyChangeType::ValueSet);
 	}
 }
@@ -1106,9 +1152,7 @@ FText FTouchEngineDynamicVariableStructDetailsCustomization::GetValueAsFText(FSt
 
 void FTouchEngineDynamicVariableStructDetailsCustomization::UpdateDynVarInstances(UTouchEngineComponentBase* ParentComponent, const FTouchEngineDynamicVariableStruct& OldVar, const FTouchEngineDynamicVariableStruct& NewVar)
 {
-	const TArray<UTouchEngineComponentBase*> UpdatedInstances; //todo: not used?
-
-	if (ParentComponent->HasAnyFlags(RF_ArchetypeObject))
+	if (ParentComponent && ParentComponent->HasAnyFlags(RF_ArchetypeObject))
 	{
 		TArray<UObject*> ArchetypeInstances;
 		ParentComponent->GetArchetypeInstances(ArchetypeInstances);
@@ -1116,25 +1160,25 @@ void FTouchEngineDynamicVariableStructDetailsCustomization::UpdateDynVarInstance
 		for (int32 InstanceIndex = 0; InstanceIndex < ArchetypeInstances.Num(); ++InstanceIndex)
 		{
 			UTouchEngineComponentBase* InstancedTEComponent = Cast<UTouchEngineComponentBase>(ArchetypeInstances[InstanceIndex]);
-			if (InstancedTEComponent != nullptr && !UpdatedInstances.Contains(InstancedTEComponent))
+			if (InstancedTEComponent != nullptr && InstancedTEComponent->GetFilePath() == ParentComponent->GetFilePath())
 			{
-				if (InstancedTEComponent->GetFilePath() == ParentComponent->GetFilePath())
-				{
-					// find this variable inside the component
-					FTouchEngineDynamicVariableStruct* DynVar = InstancedTEComponent->DynamicVariables.GetDynamicVariableByIdentifier(NewVar.VarIdentifier);
+				// find this variable inside the component
+				FTouchEngineDynamicVariableStruct* DynVar = InstancedTEComponent->DynamicVariables.GetDynamicVariableByIdentifier(NewVar.VarIdentifier);
 
-					// didn't find the variable, or had a variable type mismatch.
-					// This is an odd case, should probably reload the tox file and try again
-					if (!DynVar || DynVar->VarType != NewVar.VarType)
-					{
-						continue;
-					}
-					// check if the value is the default value
-					if (OldVar.Identical(DynVar, 0))
-					{
-						// if it is, replace it
-						DynVar->SetValue(&NewVar);
-					}
+				// didn't find the variable, or had a variable type mismatch.
+				// This is an odd case, should probably reload the tox file and try again
+				if (!DynVar || DynVar->VarType != NewVar.VarType)
+				{
+					continue;
+				}
+				// Only instances that still have the template value follow it: the others were overridden
+				if (OldVar.Identical(DynVar, 0))
+				{
+					// Saves the instance in the open transaction, so undo reverts the instances with the template
+					InstancedTEComponent->Modify();
+					DynVar->SetValue(&NewVar);
+					// SetValue does not copy FrameLastUpdated: send the new value on the next cook of an instance that is running
+					DynVar->FrameLastUpdated = -1;
 				}
 			}
 		}
