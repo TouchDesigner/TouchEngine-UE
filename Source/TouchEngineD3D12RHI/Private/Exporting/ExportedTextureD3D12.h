@@ -27,8 +27,9 @@ namespace UE::TouchEngine::D3DX12
 		friend class FTouchTextureExporterD3D12;
 	public:
 		
+		/** Returns null if InTexture is not valid or no fence could be made for it */
 		static TSharedPtr<FExportedTextureD3D12> Create(const TSharedRef<FTouchTextureExporterD3D12>& InExporter, UTexture* InTexture);
-		FExportedTextureD3D12(const TSharedRef<FTouchTextureExporterD3D12>& InExporter);
+		FExportedTextureD3D12(const TSharedRef<FTouchTextureExporterD3D12>& InExporter, const TSharedRef<FTouchFenceCache::FFenceData>& InCopyCompletedFence);
 
 		virtual bool EnqueueTextureCopy(UTexture* SrcTexture) override;
 		bool ShareTexture_RenderThread(const TSharedRef<FTextureShareD3D12SharedResourceSecurityAttributes>& SharedResourceSecurityAttributes);

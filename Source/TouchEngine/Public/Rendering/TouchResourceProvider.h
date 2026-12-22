@@ -74,8 +74,9 @@ namespace UE::TouchEngine
 		virtual FTouchLoadInstanceResult ValidateLoadedTouchEngine() = 0;
 		
 		/** Whether the given pixel format can be used for textures passed to ExportTextureToTouchEngine_AnyThread. Must be called after the TE instance has sent TEEventInstanceDidLoad event. */
-		bool CanExportPixelFormat(TEInstance& InInstance, EPixelFormat Format) { return GetExportablePixelTypes(InInstance).Contains(Format); }
-		virtual TSet<EPixelFormat> GetExportablePixelTypes(TEInstance& InInstance) = 0;
+		bool CanExportPixelFormat(TEInstance& InInstance, EPixelFormat Format);
+		/** The pixel formats TouchEngine accepts for exported textures. Queried once per instance, as it is checked for every exported texture. */
+		TSet<EPixelFormat> GetExportablePixelTypes(TEInstance& InInstance);
 
 		/** Converts an Unreal texture to a TE texture so it can be used as input to TE. Would be called zero or more times after PrepareForExportToTouchEngine_AnyThread and before FinalizeExportToTouchEngine_AnyThread */
 		TFuture<TouchObject<TETexture>> ExportTextureToTouchEngine_AnyThread(const FTouchExportParameters& Params);
@@ -159,7 +160,21 @@ namespace UE::TouchEngine
 
 		const TouchObject<TEInstance>& GetInstance() const { return Instance; }
 		void ClearSavedInstance();
+
+	protected:
+		/** Asks TouchEngine which pixel formats it accepts for exported textures. Called by GetExportablePixelTypes when nothing is cached for the instance. */
+		virtual TSet<EPixelFormat> QueryExportablePixelTypes(TEInstance& InInstance) = 0;
+
 	private:
 		TouchObject<TEInstance> Instance;
+
+		/** Guards ExportablePixelTypes and ExportablePixelTypesInstance. Exports query them from any thread. */
+		FCriticalSection ExportablePixelTypesLock;
+		/** The cached result of QueryExportablePixelTypes. An empty result is not kept, as it can mean the instance was not loaded yet. */
+		TSet<EPixelFormat> ExportablePixelTypes;
+		const TEInstance* ExportablePixelTypesInstance = nullptr;
+
+		const TSet<EPixelFormat>& GetExportablePixelTypes_Locked(TEInstance& InInstance);
+		void ResetExportablePixelTypes();
 	};
 }

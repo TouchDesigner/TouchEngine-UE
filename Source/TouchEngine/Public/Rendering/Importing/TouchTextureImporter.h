@@ -35,10 +35,8 @@ namespace UE::TouchEngine
 	
 	struct FTouchTextureLinkData
 	{
-		/** Whether a task is currently in progress */
-		bool bIsInProgress;
-		
-		UTexture* UnrealTexture;
+		/** The texture the last import of this output was copied into */
+		UTexture* UnrealTexture = nullptr;
 	};
 	
 	/** Util for importing a TouchEngine texture into a UTexture2D */
@@ -88,6 +86,8 @@ namespace UE::TouchEngine
 
 		/** Initiates a texture transfer by calling the appropriate TEInstanceGetTextureTransfer */
 		virtual FTouchTextureTransfer GetTextureTransfer(const FTouchImportParameters& ImportParams);
+		/** Gives a texture taken by GetTextureTransfer back to TouchEngine without copying it, when the import cannot complete. Otherwise TouchEngine stalls on that output. */
+		static void ReturnTextureToTouchEngine(const FTouchImportParameters& ImportParams);
 		
 		virtual void CopyNativeToUnreal_RenderThread(const TSharedPtr<ITouchImportTexture>& TETexture, const FTouchCopyTextureArgs& CopyArgs);
 

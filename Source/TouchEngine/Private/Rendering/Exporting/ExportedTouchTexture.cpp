@@ -70,14 +70,26 @@ namespace UE::TouchEngine
 		ENQUEUE_RENDER_COMMAND(ExportedTouchTextureCopy)([SourceTextureResource = SrcTexture->GetResource(), WeakThis = AsWeak()](FRHICommandListImmediate& RHICmdList)
 		{
 			const TSharedPtr<FExportedTouchTexture> This = WeakThis.Pin();
-			if (!This)
+			if (!This || !SourceTextureResource || !SourceTextureResource->GetTextureRHI() || !This->GetSharedTextureRHI_RenderThread())
 			{
 				return;
 			}
 
-			RHICmdList.Transition(FRHITransitionInfo(SourceTextureResource->GetTextureRHI(), ERHIAccess::Unknown, ERHIAccess::CopySrc));
-			RHICmdList.Transition(FRHITransitionInfo(This->GetSharedTextureRHI_RenderThread(), ERHIAccess::Unknown, ERHIAccess::CopyDest));
-			RHICmdList.CopyTexture(SourceTextureResource->GetTextureRHI(), This->GetSharedTextureRHI_RenderThread(), FRHICopyTextureInfo());
+			FRHITexture* SourceRHI = SourceTextureResource->GetTextureRHI();
+			FRHITexture* SharedRHI = This->GetSharedTextureRHI_RenderThread();
+			// Texture streaming can change the render thread RHI after the pool matched the texture on the game thread
+			if (SourceRHI->GetDesc().Extent != SharedRHI->GetDesc().Extent || SourceRHI->GetFormat() != SharedRHI->GetFormat())
+			{
+				return;
+			}
+
+			RHICmdList.Transition(FRHITransitionInfo(SourceRHI, ERHIAccess::Unknown, ERHIAccess::CopySrc));
+			RHICmdList.Transition(FRHITransitionInfo(SharedRHI, ERHIAccess::Unknown, ERHIAccess::CopyDest));
+			RHICmdList.CopyTexture(SourceRHI, SharedRHI, FRHICopyTextureInfo());
+			RHICmdList.Transition({
+				FRHITransitionInfo(SourceRHI, ERHIAccess::CopySrc, ERHIAccess::SRVMask),
+				FRHITransitionInfo(SharedRHI, ERHIAccess::CopyDest, ERHIAccess::SRVMask)
+			});
 		});
 		
 		return true;
@@ -85,28 +97,33 @@ namespace UE::TouchEngine
 
 	TFuture<FExportedTouchTexture::FOnTouchReleaseTexture> FExportedTouchTexture::Release()
 	{
+		// Without the lock: dropping our reference can send the Release event of the current representation right away
 		TouchRepresentation_RenderThread.reset();
-		
-		if (!bIsInUseByTouchEngine && bReceivedReleaseEvent)
+		// The texture is not reused anymore. Its last transfer holds a TouchEngine semaphore, which the fence cache waits for at shutdown.
+		TETextureTransfer = {};
+
+		FScopeLock Lock(&TouchEngineMutex);
+		// Done once TouchEngine has released every representation. A texture that was never shared has none, and gets no event.
+		if (LiveRepresentations.IsEmpty())
 		{
+			bReceivedReleaseEvent = true;
 			return MakeFulfilledPromise<FOnTouchReleaseTexture>(FOnTouchReleaseTexture{}).GetFuture();
 		}
 		
-		FScopeLock Lock(&TouchEngineMutex);
 		checkf(!ReleasePromise.IsSet(), TEXT("Release called twice."));
-		TPromise<FOnTouchReleaseTexture> Promise;
-		TFuture<FOnTouchReleaseTexture> Future = Promise.GetFuture();
-		ReleasePromise = MoveTemp(Promise);
-		return Future;
+		ReleasePromise.Emplace();
+		return ReleasePromise->GetFuture();
 	}
 
 	void FExportedTouchTexture::GetTextureBackFromTE(const TouchObject<TEInstance>& Instance)
 	{
-		TETextureTransfer = {};
+		// This can run more than once before the texture is reused: when TouchEngine has no newer transfer, keep the one we have,
+		// so the next copy still waits for it. Waiting again on a value that was already reached costs nothing.
 		const TouchObject<TETexture> TouchTexture = GetTouchRepresentation_RenderThread();
 		
 		if (TouchTexture && Instance && TEInstanceHasTextureTransfer(Instance, TouchTexture)) // If this is a pre-existing texture
 		{
+			TETextureTransfer = {};
 			// A regular TEInstanceGetTextureTransfer is enough here, because the contents of the texture can be discarded
 			TETextureTransfer.Result = TEInstanceGetTextureTransfer(Instance, TouchTexture, TETextureTransfer.Semaphore.take(), &TETextureTransfer.WaitValue); // request an ownership transfer from TE to UE, will be processed below
 			UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceGetTextureTransfer(TEInstance: '%p', texture: '%p' ['%s'], semaphore&: '%p', waitValue&: '%lld') [Thread: '%s']  =>  Returned '%s'"),
@@ -136,8 +153,14 @@ namespace UE::TouchEngine
 		bIsCreatedOnRenderThread = true;
 	}
 
-	void FExportedTouchTexture::SetTouchRepresentation_RenderThread(TouchObject<TETexture>&& InTouchRepresentation, const TFunctionRef<void(const TouchObject<TETexture>&)>& InRegisterTouchCallback)
+	void FExportedTouchTexture::SetTouchRepresentation_RenderThread(TouchObject<TETexture>&& InTouchRepresentation, void* EventHandle, const TFunctionRef<void(const TouchObject<TETexture>&)>& InRegisterTouchCallback)
 	{
+		{
+			FScopeLock Lock(&TouchEngineMutex);
+			++LiveRepresentations.FindOrAdd(EventHandle);
+			bReceivedReleaseEvent = false;
+		}
+		// Without the lock: replacing it drops our reference to the previous representation, which can send its Release event right away
 		TouchRepresentation_RenderThread = MoveTemp(InTouchRepresentation);
 		InRegisterTouchCallback(TouchRepresentation_RenderThread);
 	}
@@ -158,23 +181,50 @@ namespace UE::TouchEngine
 			*GetCurrentThreadStr()
 		)
 		
+		// Decrements the count of Key, and removes it when it reaches 0. Returns true if it was removed.
+		auto DecrementCount = [](TMap<void*, int32>& Counts, void* Key)
+		{
+			int32* Count = Counts.Find(Key);
+			if (Count && --*Count <= 0)
+			{
+				Counts.Remove(Key);
+				return true;
+			}
+			return false;
+		};
+		
+		// The events of every representation come here (see LiveRepresentations): track them per representation
 		switch (Event)
 		{
 		case TEObjectEventBeginUse:
-			bWasEverUsedByTouchEngine = true;
-			bIsInUseByTouchEngine = true;
-			break;
-
+			{
+				FScopeLock Lock(&TouchEngineMutex);
+				++RepresentationsInUse.FindOrAdd(Handle);
+				bWasEverUsedByTouchEngine = true;
+				bIsInUseByTouchEngine = true;
+				break;
+			}
 		case TEObjectEventRelease:
 			{
-				bIsInUseByTouchEngine = false;
-				bReceivedReleaseEvent = true;
 				TOptional<TPromise<FOnTouchReleaseTexture>> Promise;
 				{
 					FScopeLock Lock(&TouchEngineMutex);
-					// we want to reset first the ReleasePromise as SetValue might end up calling the destructor which will want to acquire a lock, so we are moving it to a temporary object.
-					Promise = MoveTemp(ReleasePromise);
-					ReleasePromise.Reset();
+					// The callback receives the handle of TED3DSharedTextureGetHandle, as the importer and the fence cache also rely on.
+					// Without a match, the release would never complete: make it visible.
+					UE_CLOG(!LiveRepresentations.Contains(Handle), LogTouchEngine, Warning, TEXT("[FExportedTouchTexture] Release event for an unknown representation (handle %p) of texture '%s'"), Handle, *DebugName);
+					if (DecrementCount(LiveRepresentations, Handle))
+					{
+						// A released representation is not in use anymore, even if TouchEngine sent no EndUse
+						RepresentationsInUse.Remove(Handle);
+					}
+					bIsInUseByTouchEngine = !RepresentationsInUse.IsEmpty();
+					if (LiveRepresentations.IsEmpty())
+					{
+						bReceivedReleaseEvent = true;
+						// we want to reset first the ReleasePromise as SetValue might end up calling the destructor which will want to acquire a lock, so we are moving it to a temporary object.
+						Promise = MoveTemp(ReleasePromise);
+						ReleasePromise.Reset();
+					}
 				}
 				if (Promise.IsSet())
 				{
@@ -184,7 +234,9 @@ namespace UE::TouchEngine
 			}
 		case TEObjectEventEndUse:
 			{
-				bIsInUseByTouchEngine = false;
+				FScopeLock Lock(&TouchEngineMutex);
+				DecrementCount(RepresentationsInUse, Handle);
+				bIsInUseByTouchEngine = !RepresentationsInUse.IsEmpty();
 				break;
 			}
 		default: checkNoEntry();

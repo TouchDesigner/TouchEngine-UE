@@ -39,11 +39,22 @@ namespace UE::TouchEngine::D3DX12
 			}
 		}
 
+		// The format TouchEngine gives is typed, while the resource can be typeless (B8G8R8A8_TYPELESS for example). The Unreal texture
+		// we copy into is created from TouchEngine's format (FTouchTextureImporterD3D12::GetTextureMetaData), so use it here too:
+		// with the resource's format, a typeless one gave a different or unknown EPixelFormat, and lost the sRGB flag.
+		const DXGI_FORMAT TouchFormat = TED3DSharedTextureGetFormat(Shared);
+		const DXGI_FORMAT DXFormat = TouchFormat != DXGI_FORMAT_UNKNOWN ? TouchFormat : Resource->GetDesc().Format;
+
 		FTextureRHIRef SrcRHI;
 		{
 			DECLARE_SCOPE_CYCLE_COUNTER(TEXT("        III.A.2.a.2 [RT] Link Texture Import - CreateTexture - RHICreateTexture2DFromResource"), STAT_TE_III_A_2_a_2_D3D, STATGROUP_TouchEngine);
 			bool IsSRGB;
-			const EPixelFormat Format = ConvertD3FormatToPixelFormat(Resource->GetDesc().Format, IsSRGB);
+			const EPixelFormat Format = ConvertD3FormatToPixelFormat(DXFormat, IsSRGB);
+			if (Format == PF_Unknown)
+			{
+				UE_LOG(LogTouchEngineD3D12RHI, Error, TEXT("TouchEngine output texture has the DXGI format %d, which is not supported"), static_cast<int32>(DXFormat));
+				return nullptr;
+			}
 			ID3D12DynamicRHI* DynamicRHI = static_cast<ID3D12DynamicRHI*>(GDynamicRHI);
 			ETextureCreateFlags Flags = TexCreate_Shared;
 			if (IsSRGB)
@@ -62,6 +73,7 @@ namespace UE::TouchEngine::D3DX12
 		return MakeShared<FTouchImportTextureD3D12>(
 			SrcRHI,
 			MoveTemp(Resource),
+			DXFormat,
 			MoveTemp(FenceCache),
 			ReleaseMutexSemaphore.ToSharedRef()
 		);
@@ -70,11 +82,13 @@ namespace UE::TouchEngine::D3DX12
 	FTouchImportTextureD3D12::FTouchImportTextureD3D12(
 		const FTextureRHIRef& TextureRHI,
 		Microsoft::WRL::ComPtr<ID3D12Resource> SourceResource,
+		DXGI_FORMAT InFormat,
 		TSharedRef<FTouchFenceCache> FenceCache,
 		TSharedRef<FTouchFenceCache::FFenceData> ReleaseMutexSemaphore
 		)
 		: DestTextureRHI(TextureRHI)
 		, SourceResource(MoveTemp(SourceResource))
+		, Format(InFormat)
 		, FenceCache(MoveTemp(FenceCache))
 		, ReleaseMutexSemaphore(MoveTemp(ReleaseMutexSemaphore))
 	{}
@@ -85,7 +99,7 @@ namespace UE::TouchEngine::D3DX12
 		FTextureMetaData Result;
 		Result.SizeX = TextureDesc.Width;
 		Result.SizeY = TextureDesc.Height;
-		Result.PixelFormat = ConvertD3FormatToPixelFormat(TextureDesc.Format, Result.IsSRGB);
+		Result.PixelFormat = ConvertD3FormatToPixelFormat(Format, Result.IsSRGB);
 		return Result;
 	}
 
@@ -98,9 +112,15 @@ namespace UE::TouchEngine::D3DX12
 	{
 		if (const TComPtr<ID3D12Fence> Fence = FenceCache->GetOrCreateSharedFence(Semaphore))
 		{
-			const ID3D12DynamicRHI* RHI = GetID3D12DynamicRHI();
-			ID3D12CommandQueue* NativeCmdQ = RHI->RHIGetCommandQueue();
-			NativeCmdQ->Wait(Fence.Get(), WaitValue);
+			// Through the command list, like the exporter, so that the GPU waits after the commands recorded before (ID3D12CommandQueue::Wait from the
+			// render thread was queued ahead of the commands not submitted yet). TouchEngine can be waiting for one of them before it signals this
+			// fence, for example our release of this texture after the previous copy: queued ahead of it, the wait never ended.
+			CopyArgs.RHICmdList.EnqueueLambda([Fence, WaitValue](FRHICommandListImmediate& RHICommandList)
+			{
+				// The fence is signalled by TouchEngine (another process), not by an Unreal CPU-side submit,
+				// so there is nothing to gate submission on: pass nullptr for bHasSignalled (UE 5.9+).
+				GetID3D12DynamicRHI()->RHIWaitManualFence(RHICommandList, Fence.Get(), WaitValue, nullptr);
+			});
 			return true;
 		}
 
@@ -110,16 +130,24 @@ namespace UE::TouchEngine::D3DX12
 
 	void FTouchImportTextureD3D12::ReleaseMutex_RenderThread(const FTouchCopyTextureArgs& CopyArgs, const TouchObject<TESemaphore>& Semaphore, FTextureRHIRef& SourceTexture)
 	{
-		ReleaseMutexSemaphore.Get().LastValue = ReleaseMutexSemaphore.Get().NativeFence->GetCompletedValue() + 1;
-		
-		CopyArgs.RHICmdList.EnqueueLambda([CopyArgs, Fence = ReleaseMutexSemaphore.ToSharedPtr(), SourceTexture, DestTexture = CopyArgs.TargetRHI](FRHICommandListImmediate& RHICommandList)
+		// Above every value already signalled or queued for this fence, which other textures can share (see FTouchFenceCache): a lower value
+		// would make the fence go back, or be reached before this copy is done. Captured now, as the next import can change LastValue first.
+		FTouchFenceCache::FFenceData& FenceData = ReleaseMutexSemaphore.Get();
+		const uint64 CompletedValue = FenceData.NativeFence->GetCompletedValue();
+		if (CompletedValue != TNumericLimits<uint64>::Max()) // returned after a device removal
+		{
+			FenceData.LastValue = FMath::Max(FenceData.LastValue, CompletedValue);
+		}
+		const uint64 SignalValue = ++FenceData.LastValue;
+
+		CopyArgs.RHICmdList.EnqueueLambda([CopyArgs, Fence = ReleaseMutexSemaphore.ToSharedPtr(), SignalValue, SourceTexture, DestTexture = CopyArgs.TargetRHI](FRHICommandListImmediate& RHICommandList)
 		{
 			ID3D12DynamicRHI* RHI = GetID3D12DynamicRHI();
 			if (Fence && Fence->NativeFence.Get() && RHI)
 			{
-				UE_LOG(LogTouchEngineD3D12RHI, Verbose, TEXT("ReleaseMutex_RenderThread  => NativeFence Valid? %s , Address: %p, WaitValue: %llu"), Fence->NativeFence.Get() ? TEXT("Non Null") : TEXT("NULL"), Fence->NativeFence.GetAddressOf(), Fence->LastValue+1);
-				RHI->RHISignalManualFence(RHICommandList, Fence->NativeFence.Get(), Fence->LastValue);
-				TEInstanceAddTextureTransfer(CopyArgs.RequestParams.Instance, CopyArgs.RequestParams.TETexture.get(), Fence->TouchFence, Fence->LastValue);
+				UE_LOG(LogTouchEngineD3D12RHI, Verbose, TEXT("ReleaseMutex_RenderThread  => NativeFence Valid? %s , Address: %p, SignalValue: %llu"), Fence->NativeFence.Get() ? TEXT("Non Null") : TEXT("NULL"), Fence->NativeFence.GetAddressOf(), SignalValue);
+				RHI->RHISignalManualFence(RHICommandList, Fence->NativeFence.Get(), SignalValue);
+				TEInstanceAddTextureTransfer(CopyArgs.RequestParams.Instance, CopyArgs.RequestParams.TETexture.get(), Fence->TouchFence, SignalValue);
 			}
 		});
 		
@@ -127,12 +155,23 @@ namespace UE::TouchEngine::D3DX12
 
 	void FTouchImportTextureD3D12::CopyTexture_RenderThread(FRHICommandListImmediate& RHICmdList, const FTextureRHIRef SrcTexture, const FTextureRHIRef DstTexture, TSharedRef<FTouchTextureImporter> Importer)
 	{
-		check(SrcTexture.IsValid() && DstTexture.IsValid());
-		check(SrcTexture->GetFormat() == DstTexture->GetFormat());
+		if (!SrcTexture.IsValid() || !DstTexture.IsValid() || SrcTexture->GetFormat() != DstTexture->GetFormat() || SrcTexture->GetSizeXY() != DstTexture->GetSizeXY())
+		{
+			// Skipped rather than a crash: the caller still gives the texture back to TouchEngine. Logged once, as it happens every frame.
+			static std::atomic<bool> bLogged = false;
+			UE_CLOG(!bLogged.exchange(true), LogTouchEngineD3D12RHI, Error, TEXT("Unable to copy a TouchEngine output: the source (%s) and destination (%s) textures do not match"),
+				SrcTexture.IsValid() ? GetPixelFormatString(SrcTexture->GetFormat()) : TEXT("null"),
+				DstTexture.IsValid() ? GetPixelFormatString(DstTexture->GetFormat()) : TEXT("null"));
+			return;
+		}
 		
 		RHICmdList.Transition(FRHITransitionInfo(SrcTexture, ERHIAccess::Unknown, ERHIAccess::CopySrc));
 		RHICmdList.Transition(FRHITransitionInfo(DstTexture, ERHIAccess::Unknown, ERHIAccess::CopyDest));
 		RHICmdList.CopyTexture(SrcTexture, DstTexture, FRHICopyTextureInfo());
-		RHICmdList.Transition(FRHITransitionInfo(DstTexture, ERHIAccess::CopyDest, ERHIAccess::SRVMask));
+		// Both back to a read state, as Epic's TextureShare plugin does: TouchEngine gets its texture back after this
+		RHICmdList.Transition({
+			FRHITransitionInfo(SrcTexture, ERHIAccess::CopySrc, ERHIAccess::SRVMask),
+			FRHITransitionInfo(DstTexture, ERHIAccess::CopyDest, ERHIAccess::SRVMask)
+		});
 	}
 }

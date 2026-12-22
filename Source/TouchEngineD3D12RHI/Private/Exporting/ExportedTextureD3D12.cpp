@@ -60,7 +60,14 @@ namespace UE::TouchEngine::D3DX12
 			return nullptr;
 		}
 
-		TSharedRef<FExportedTextureD3D12> ExportedTexture = MakeShared<FExportedTextureD3D12>(InExporter);
+		const TSharedPtr<FTouchFenceCache::FFenceData> CopyCompletedFence = InExporter->GetOrCreateOwnedFence_AnyThread();
+		if (!CopyCompletedFence)
+		{
+			UE_LOG(LogTouchEngineD3D12RHI, Error, TEXT("Unable to get a fence to export texture '%s'"), *InTexture->GetName());
+			return nullptr;
+		}
+
+		TSharedRef<FExportedTextureD3D12> ExportedTexture = MakeShared<FExportedTextureD3D12>(InExporter, CopyCompletedFence.ToSharedRef());
 
 		FTextureResource* SourceTextureResource = InTexture->GetResource();
 		
@@ -72,6 +79,11 @@ namespace UE::TouchEngine::D3DX12
 				return;
 			}
 			
+			if (!SourceTextureResource)
+			{
+				UE_LOG(LogTouchEngineD3D12RHI, Error, TEXT("Texture '%s' has no resource"), *This->DebugName);
+				return;
+			}
 			const FTextureRHIRef& SourceTextureRHI = SourceTextureResource->GetTextureRHI();
 			if (!SourceTextureRHI.IsValid())
 			{
@@ -81,7 +93,7 @@ namespace UE::TouchEngine::D3DX12
 			
 			DECLARE_SCOPE_CYCLE_COUNTER(TEXT("      I.B.1.a [GT] Cook Frame - D3D12::CreateTexture"), STAT_TE_I_B_1_a_D3D, STATGROUP_TouchEngine);
 			
-			const FRHITextureDesc& ExistingTextureDesc = SourceTextureResource->GetTextureRHI()->GetDesc();
+			const FRHITextureDesc& ExistingTextureDesc = SourceTextureRHI->GetDesc();
 
 			FRHITextureCreateDesc TextureDesc = FRHITextureCreateDesc::Create2D(
 				*FString::Printf(TEXT("ExportedTextureD3D12 %s"), *This->DebugName),
@@ -165,10 +177,12 @@ namespace UE::TouchEngine::D3DX12
 
 		TouchObject<TED3DSharedTexture> TouchRepresentation;
 		TouchRepresentation.take(SharedTexture);
+		// TouchEngine passes this handle (its duplicate of ours) to TouchTextureCallback, to tell the representations apart
+		void* EventHandle = TED3DSharedTextureGetHandle(SharedTexture);
 
 		{
 			DECLARE_SCOPE_CYCLE_COUNTER(TEXT("      I.B.1.v [GT] Cook Frame - D3D12::ShareTexture - TED3DSharedTextureSetCallback"), STAT_TE_I_B_1_u_D3D, STATGROUP_TouchEngine);
-			SetTouchRepresentation_RenderThread(MoveTemp(TouchRepresentation),
+			SetTouchRepresentation_RenderThread(MoveTemp(TouchRepresentation), EventHandle,
 				[this](const TouchObject<TETexture>& Texture)
 				{
 					TED3DSharedTexture* Casted = static_cast<TED3DSharedTexture*>(Texture.get());
@@ -179,8 +193,8 @@ namespace UE::TouchEngine::D3DX12
 		return true;
 	}
 
-	FExportedTextureD3D12::FExportedTextureD3D12(const TSharedRef<FTouchTextureExporterD3D12>& InExporter)
-		: WeakExporter(InExporter), CopyCompletedFence(InExporter->GetOrCreateOwnedFence_AnyThread().ToSharedRef())
+	FExportedTextureD3D12::FExportedTextureD3D12(const TSharedRef<FTouchTextureExporterD3D12>& InExporter, const TSharedRef<FTouchFenceCache::FFenceData>& InCopyCompletedFence)
+		: WeakExporter(InExporter), CopyCompletedFence(InCopyCompletedFence)
 	{}
 
 	bool FExportedTextureD3D12::EnqueueTextureCopy(UTexture* SrcTexture)
@@ -190,7 +204,8 @@ namespace UE::TouchEngine::D3DX12
 			return false;
 		}
 		
-		ENQUEUE_RENDER_COMMAND(ExportedTouchTextureCopy)([SourceTextureResource = SrcTexture->GetResource(), WeakThis = SharedThis(this).ToWeakPtr(), WeakExporter = WeakExporter](FRHICommandListImmediate& RHICmdList)
+		// Captured now, on the thread that called GetTextureBackFromTE, rather than read later on the render thread
+		ENQUEUE_RENDER_COMMAND(ExportedTouchTextureCopy)([SourceTextureResource = SrcTexture->GetResource(), WeakThis = SharedThis(this).ToWeakPtr(), WeakExporter = WeakExporter, TransferFromTE = GetTETextureTransferBackToUE()](FRHICommandListImmediate& RHICmdList)
 		{
 			const TSharedPtr<FExportedTextureD3D12> This = WeakThis.Pin();
 			const TSharedPtr<FTouchTextureExporterD3D12> Exporter = StaticCastSharedPtr<FTouchTextureExporterD3D12>(WeakExporter.Pin());
@@ -198,12 +213,26 @@ namespace UE::TouchEngine::D3DX12
 			{
 				return;
 			}
-			
-			if (This->GetTETextureTransferBackToUE().Result == TEResultSuccess)
+			if (!SourceTextureResource || !SourceTextureResource->GetTextureRHI() || !This->GetSharedTextureRHI_RenderThread())
 			{
-				if (const Microsoft::WRL::ComPtr<ID3D12Fence> NativeFence = Exporter->GetOrCreateSharedFence(This->GetTETextureTransferBackToUE().Semaphore))
+				UE_LOG(LogTouchEngineD3D12RHI, Error, TEXT("Unable to copy the texture to export to '%s': a texture has no RHI"), *This->DebugName);
+				return;
+			}
+			FRHITexture* SourceRHI = SourceTextureResource->GetTextureRHI();
+			FRHITexture* SharedRHI = This->GetSharedTextureRHI_RenderThread();
+			// The pool matched the texture on the game thread. Texture streaming can have changed its render thread RHI since, and copying
+			// a texture of another size or format is invalid: skip this copy (TouchEngine keeps the previous content).
+			if (SourceRHI->GetDesc().Extent != SharedRHI->GetDesc().Extent || SourceRHI->GetFormat() != SharedRHI->GetFormat())
+			{
+				UE_LOG(LogTouchEngineD3D12RHI, Warning, TEXT("Skipped the copy of the texture to export to '%s': its size or format changed (texture streaming?)"), *This->DebugName);
+				return;
+			}
+			
+			if (TransferFromTE.Result == TEResultSuccess)
+			{
+				if (const Microsoft::WRL::ComPtr<ID3D12Fence> NativeFence = Exporter->GetOrCreateSharedFence(TransferFromTE.Semaphore))
 				{
-					RHICmdList.EnqueueLambda([NativeFence = NativeFence, WaitValue = This->GetTETextureTransferBackToUE().WaitValue](FRHICommandListImmediate& RHICommandList)
+					RHICmdList.EnqueueLambda([NativeFence = NativeFence, WaitValue = TransferFromTE.WaitValue](FRHICommandListImmediate& RHICommandList)
 					{
 						// The fence is signalled by TouchEngine (another process), not by an Unreal CPU-side submit,
 						// so there is nothing to gate submission on: pass nullptr for bHasSignalled (UE 5.9+).
@@ -212,9 +241,15 @@ namespace UE::TouchEngine::D3DX12
 				}
 			}
 
-			RHICmdList.Transition(FRHITransitionInfo(SourceTextureResource->GetTextureRHI(), ERHIAccess::Unknown, ERHIAccess::CopySrc));
-			RHICmdList.Transition(FRHITransitionInfo(This->GetSharedTextureRHI_RenderThread(), ERHIAccess::Unknown, ERHIAccess::CopyDest));
-			RHICmdList.CopyTexture(SourceTextureResource->GetTextureRHI(), This->GetSharedTextureRHI_RenderThread(), FRHICopyTextureInfo());
+			RHICmdList.Transition(FRHITransitionInfo(SourceRHI, ERHIAccess::Unknown, ERHIAccess::CopySrc));
+			RHICmdList.Transition(FRHITransitionInfo(SharedRHI, ERHIAccess::Unknown, ERHIAccess::CopyDest));
+			RHICmdList.CopyTexture(SourceRHI, SharedRHI, FRHICopyTextureInfo());
+			// Back to a read state, as Epic's TextureShare plugin does for its cross-process textures: the source for the rest of the frame,
+			// and the shared texture for TouchEngine, which reads it from another process
+			RHICmdList.Transition({
+				FRHITransitionInfo(SourceRHI, ERHIAccess::CopySrc, ERHIAccess::SRVMask),
+				FRHITransitionInfo(SharedRHI, ERHIAccess::CopyDest, ERHIAccess::SRVMask)
+			});
 
 			++This->CopyCompletedFence->LastValue;
 			RHICmdList.EnqueueLambda([Fence = This->CopyCompletedFence->NativeFence, SignalValue = This->CopyCompletedFence->LastValue](FRHICommandListImmediate& RHICommandList)

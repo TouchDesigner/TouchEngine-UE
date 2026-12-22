@@ -15,7 +15,9 @@
 #include "TouchFenceCache.h"
 
 #include "Logging.h"
+#include "Containers/Ticker.h"
 #include "Engine/TEDebug.h"
+#include "Tasks/Task.h"
 #include "TouchEngine/TED3D.h"
 
 namespace UE::TouchEngine::D3DX12
@@ -33,8 +35,12 @@ namespace UE::TouchEngine::D3DX12
 			FScopeLock Lock(&SharedFencesMutex);
 			for(TTuple<void*, FSharedFenceData>& FenceData : SharedFences)
 			{
-				TED3DSharedFenceSetCallback(FenceData.Value.TouchFence.get(), nullptr, nullptr);
-				FenceData.Value.TouchFence.reset();
+				// Fences that TouchEngine has not released yet must not call back into this destroyed object
+				if (FenceData.Value.TouchFence)
+				{
+					TED3DSharedFenceSetCallback(FenceData.Value.TouchFence.get(), nullptr, nullptr);
+					FenceData.Value.TouchFence.reset();
+				}
 			}
 			SharedFences.Empty();
 		}
@@ -42,8 +48,11 @@ namespace UE::TouchEngine::D3DX12
 			FScopeLock Lock(&OwnedFencesMutex);
 			for(const TTuple<void*, TSharedRef<FOwnedFenceData>>& OwnedFenceData : OwnedFences)
 			{
-				TED3DSharedFenceSetCallback(OwnedFenceData.Value->GetFenceData()->TouchFence.get(), nullptr, nullptr);
-				OwnedFenceData.Value->GetFenceData()->TouchFence.reset();
+				if (OwnedFenceData.Value->GetFenceData()->TouchFence)
+				{
+					TED3DSharedFenceSetCallback(OwnedFenceData.Value->GetFenceData()->TouchFence.get(), nullptr, nullptr);
+					OwnedFenceData.Value->GetFenceData()->TouchFence.reset();
+				}
 			}
 			OwnedFences.Empty();
 		}
@@ -52,7 +61,7 @@ namespace UE::TouchEngine::D3DX12
 			TSharedPtr<FOwnedFenceData> OwnedFenceData;
 			while (ReadyForUsage.Dequeue(OwnedFenceData))
 			{
-				if (OwnedFenceData)
+				if (OwnedFenceData && OwnedFenceData->GetFenceData()->TouchFence)
 				{
 					TED3DSharedFenceSetCallback(OwnedFenceData->GetFenceData()->TouchFence.get(), nullptr, nullptr);
 					OwnedFenceData->GetFenceData()->TouchFence.reset();
@@ -70,7 +79,11 @@ namespace UE::TouchEngine::D3DX12
 			return nullptr;
 		}
 		
-		check(TESemaphoreGetType(Semaphore) == TESemaphoreTypeD3DFence);
+		if (!Semaphore || TESemaphoreGetType(Semaphore) != TESemaphoreTypeD3DFence)
+		{
+			UE_LOG(LogTouchEngineD3D12RHI, Error, TEXT("[GetOrCreateSharedFence] TouchEngine gave a semaphore that is not a D3D fence (%p)"), Semaphore.get());
+			return nullptr;
+		}
 		FScopeLock Lock(&SharedFencesMutex);
 		
 		const HANDLE Handle = TED3DSharedFenceGetHandle(static_cast<TED3DSharedFence*>(Semaphore.get()));
@@ -126,7 +139,13 @@ namespace UE::TouchEngine::D3DX12
 			{
 				// Mark it as used by Unreal again, otherwise TouchEngine's next EndUse would put it back in the pool while it is still in use here
 				OwnedData->MarkReused();
-				OwnedData->GetFenceData()->LastValue = OwnedData->GetFenceData()->NativeFence->GetCompletedValue();
+				// Never lower LastValue: a signal can still be queued above the completed value, and the next wait must be above it.
+				// GetCompletedValue returns UINT64_MAX after a device removal, which the next +1 would wrap.
+				const uint64 CompletedValue = OwnedData->GetFenceData()->NativeFence->GetCompletedValue();
+				if (CompletedValue != TNumericLimits<uint64>::Max())
+				{
+					OwnedData->GetFenceData()->LastValue = FMath::Max(OwnedData->GetFenceData()->LastValue, CompletedValue);
+				}
 				UE_LOG(LogTouchEngineD3D12RHI, Verbose, TEXT("Reusing owned fence `%s` of inital value: `%llu` (GetCompletedValue returned: `%llu`)"),
 					*OwnedData->GetFenceData()->DebugName, OwnedData->GetFenceData()->LastValue, OwnedData->GetFenceData()->NativeFence->GetCompletedValue());
 			}
@@ -162,52 +181,86 @@ namespace UE::TouchEngine::D3DX12
 	{
 		check(!bIsGettingDestroyed);
 		bIsGettingDestroyed = true;
+		// The Release events below can complete the future, whose continuations can drop the other references to this object
+		const TSharedRef<FTouchFenceCache> KeepThisAlive = AsShared();
 		
+		TFuture<FTouchSuspendResult> Future;
 		{
 			FScopeLock Lock(&ReleaseFencesPromiseMutex);
 			check(!ReleaseFencesPromise.IsSet());
-
-			if (AreAllFencesReleased())
-			{
-				ReleaseFencesPromise = MakeFulfilledPromise<FTouchSuspendResult>();
-				return ReleaseFencesPromise->GetFuture();
-			}
-			ReleaseFencesPromise = TPromise<FTouchSuspendResult>();
+			ReleaseFencesPromise.Emplace();
+			Future = ReleaseFencesPromise->GetFuture();
 		}
 
-		// Now force the release of the fences from our side
+		// Now force the release of the fences from our side. Our references are moved out under the locks and released outside them,
+		// because TouchEngine can send the Release events from inside TERelease, and the callbacks take these locks.
+		TArray<TouchObject<TED3DSharedFence>> FencesToRelease;
 		{
 			FScopeLock Lock(&SharedFencesMutex);
-			TArray<HANDLE> Handles;
-			SharedFences.GetKeys(Handles);
-			for(const HANDLE& Handle : Handles)
+			for (TTuple<HANDLE, FSharedFenceData>& FenceData : SharedFences)
 			{
-				if (FSharedFenceData* FenceData = SharedFences.Find(Handle))
-				{
-					FenceData->TouchFence.reset(); // this will end up calling SharedFenceCallback which will modify the TMap SharedFences
-				}
+				FencesToRelease.Emplace(MoveTemp(FenceData.Value.TouchFence)); // the Release event removes the entry
 			}
 		}
 		{
 			FScopeLock Lock(&OwnedFencesMutex);
-			for(const TTuple<void*, TSharedRef<FOwnedFenceData>>& OwnedFenceData : OwnedFences)
+			for (const TTuple<void*, TSharedRef<FOwnedFenceData>>& OwnedFenceData : OwnedFences)
 			{
-				OwnedFenceData.Value->GetFenceData()->TouchFence.reset();
+				FencesToRelease.Emplace(MoveTemp(OwnedFenceData.Value->GetFenceData()->TouchFence));
 			}
 		}
 		{
+			// Every owned fence is also in OwnedFences, so its reference was taken above
 			FScopeLock Lock(&ReadyForUsageMutex);
-			TSharedPtr<FOwnedFenceData> OwnedFenceData;
-			while (ReadyForUsage.Dequeue(OwnedFenceData))
+			ReadyForUsage.Empty();
+		}
+		FencesToRelease.Empty();
+
+		// Complete now if every fence was already released, or if the Release events above were sent synchronously
+		TryCompleteReleaseFences(true);
+		
+		// TouchEngine sends Release once it has dropped its own references, after the instance is gone. If an event never comes, do not
+		// keep the resource provider alive forever. Our references to the fences are gone, so their callbacks cannot be cleared: on timeout,
+		// TryCompleteReleaseFences keeps this object alive for them.
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([WeakThis = AsWeak()](float)
+		{
+			if (const TSharedPtr<FTouchFenceCache> This = WeakThis.Pin())
 			{
-				if (OwnedFenceData)
-				{
-					OwnedFenceData->GetFenceData()->TouchFence.reset();
-				}
+				This->TryCompleteReleaseFences(false);
 			}
+			return false; // once
+		}), ReleaseFencesTimeoutSeconds);
+		
+		return Future;
+	}
+
+	void FTouchFenceCache::TryCompleteReleaseFences(bool bOnlyIfAllReleased)
+	{
+		TOptional<TPromise<FTouchSuspendResult>> Promise;
+		{
+			FScopeLock Lock(&ReleaseFencesPromiseMutex);
+			if (!ReleaseFencesPromise.IsSet())
+			{
+				return; // not releasing, or already completed
+			}
+			if (!AreAllFencesReleased(!bOnlyIfAllReleased))
+			{
+				if (bOnlyIfAllReleased)
+				{
+					return;
+				}
+				UE_LOG(LogTouchEngineD3D12RHI, Warning, TEXT("[FTouchFenceCache::ReleaseFences] TouchEngine did not release every fence within %.0f seconds: finishing the shutdown anyway. The fence cache is kept in memory, as TouchEngine can still call it."), ReleaseFencesTimeoutSeconds);
+				KeepAliveForTouchEngineCallbacks = AsShared();
+			}
+			Promise = MoveTemp(ReleaseFencesPromise);
+			ReleaseFencesPromise.Reset();
 		}
 		
-		return ReleaseFencesPromise->GetFuture();
+		// Not inline: this can run inside a TouchEngine callback or inside ReleaseFences, and the continuations destroy the resource provider
+		UE::Tasks::Launch(UE_SOURCE_LOCATION, [Promise = MoveTemp(*Promise)]() mutable
+		{
+			Promise.SetValue(FTouchSuspendResult{});
+		});
 	}
 
 	TSharedPtr<FTouchFenceCache::FOwnedFenceData> FTouchFenceCache::CreateOwnedFence_AnyThread()
@@ -233,7 +286,7 @@ namespace UE::TouchEngine::D3DX12
 		}
 
 		TouchObject<TED3DSharedFence> FenceTE;
-		UE_LOG(LogTouchEngineD3D12RHI, Verbose, TEXT("About to create Fence %s  %p..."), *FString::Printf(TEXT("__fence_%lld"), LastCreatedID+1), SharedFenceHandle)
+		UE_LOG(LogTouchEngineD3D12RHI, Verbose, TEXT("About to create Fence %s  %p..."), *FString::Printf(TEXT("__fence_%llu"), LastCreatedID.load() + 1), SharedFenceHandle)
 		FenceTE.take(TED3DSharedFenceCreate(SharedFenceHandle, OwnedFenceCallback, this));
 		// TouchEngine duplicates the handle, so close it now
 		CloseHandle(SharedFenceHandle);
@@ -248,7 +301,7 @@ namespace UE::TouchEngine::D3DX12
 		
 		{
 			HANDLE NewFenceHandle = TED3DSharedFenceGetHandle(FenceTE);
-			FenceData->DebugName = FString::Printf(TEXT("__fence_%lld"), ++LastCreatedID);
+			FenceData->DebugName = FString::Printf(TEXT("__fence_%llu"), ++LastCreatedID);
 			UE_LOG(LogTouchEngineD3D12RHI, Verbose, TEXT("Creating Fence %s   Old Handle: %p  New Handle: %p"), *FenceData->DebugName, SharedFenceHandle, NewFenceHandle)
 			FScopeLock Lock(&OwnedFencesMutex);
 			if (!ensure(!OwnedFences.Find(NewFenceHandle)))
@@ -313,57 +366,48 @@ namespace UE::TouchEngine::D3DX12
 		return Usage;
 	}
 
-	void FTouchFenceCache::OnSharedFenceReleasedByTouchEngine(const FSharedFenceData& SharedFence)
+	void FTouchFenceCache::OnFenceReleasedByTouchEngine()
 	{
-		FScopeLock Lock(&ReleaseFencesPromiseMutex);
-		if (ReleaseFencesPromise && AreAllFencesReleased())
-		{
-			ReleaseFencesPromise->SetValue({});
-		}
+		TryCompleteReleaseFences(true);
 	}
 
-	void FTouchFenceCache::OnOwnedFenceReleasedByTouchEngine(TSharedRef<FOwnedFenceData> OwnedFence)
+	bool FTouchFenceCache::AreAllFencesReleased(bool bLogRemaining)
 	{
-		FScopeLock Lock(&ReleaseFencesPromiseMutex);
-		if (ReleaseFencesPromise && AreAllFencesReleased())
-		{
-			ReleaseFencesPromise->SetValue({});
-		}
-	}
-
-	bool FTouchFenceCache::AreAllFencesReleased()
-	{
-		bool bAllFencesReleased;
+		TArray<FString> Remaining;
 		{
 			FScopeLock SharedFenceLock(&SharedFencesMutex);
-			bAllFencesReleased = SharedFences.IsEmpty();
-			if (!bAllFencesReleased)
+			for (const TTuple<HANDLE, FSharedFenceData>& Fence : SharedFences)
 			{
-				UE_LOG(LogTouchEngineD3D12RHI, Verbose, TEXT("[AreAllFencesReleased] %d SharedFences remaining..."), SharedFences.Num());
-				for(TTuple<HANDLE, FSharedFenceData>& Fence : SharedFences)
-				{
-					UE_LOG(LogTouchEngineD3D12RHI, Verbose, TEXT("    - '%s'   %p"), *Fence.Value.DebugName, Fence.Key);
-				}
+				Remaining.Add(FString::Printf(TEXT("SharedFence '%s' %p"), *Fence.Value.DebugName, Fence.Key));
 			}
 		}
-		if (bAllFencesReleased)
 		{
 			FScopeLock OwnedFenceLock(&OwnedFencesMutex);
-			UE_LOG(LogTouchEngineD3D12RHI, Verbose, TEXT("[AreAllFencesReleased] %d OwnedFences remaining..."), OwnedFences.Num());
-			for(const TTuple<void*, TSharedRef<FOwnedFenceData>> OwnedFenceData : OwnedFences)
+			for (const TTuple<void*, TSharedRef<FOwnedFenceData>>& OwnedFenceData : OwnedFences)
 			{
-				// OwnedFenceData.Value->GetFenceData()->TouchFence.reset();
-				const TOptional<TEObjectEvent>& Usage = OwnedFenceData.Value->GetTouchUsage();
-				UE_LOG(LogTouchEngineD3D12RHI, Verbose, TEXT("    - '%s'   %p   usage => %s"), *OwnedFenceData.Value->GetFenceData()->DebugName, OwnedFenceData.Key,
-					Usage ? *TEObjectEventToString(Usage.GetValue()) : TEXT("<not set>"));
-				if (Usage && Usage.GetValue() != TEObjectEventRelease)
+				// Every owned fence gets a Release event once its last reference is dropped, even one TouchEngine never used
+				const TOptional<TEObjectEvent> Usage = OwnedFenceData.Value->GetTouchUsage();
+				if (!Usage || Usage.GetValue() != TEObjectEventRelease)
 				{
-					bAllFencesReleased = false;
-					break;
+					Remaining.Add(FString::Printf(TEXT("OwnedFence '%s' %p (usage: %s)"), *OwnedFenceData.Value->GetFenceData()->DebugName, OwnedFenceData.Key,
+						Usage ? *TEObjectEventToString(Usage.GetValue()) : TEXT("<not set>")));
 				}
 			}
 		}
-		return bAllFencesReleased;
+		
+		if (!Remaining.IsEmpty())
+		{
+			const FString RemainingList = FString::Join(Remaining, TEXT(", "));
+			if (bLogRemaining)
+			{
+				UE_LOG(LogTouchEngineD3D12RHI, Warning, TEXT("[AreAllFencesReleased] %d fences not released by TouchEngine: %s"), Remaining.Num(), *RemainingList);
+			}
+			else
+			{
+				UE_LOG(LogTouchEngineD3D12RHI, Verbose, TEXT("[AreAllFencesReleased] %d fences remaining: %s"), Remaining.Num(), *RemainingList);
+			}
+		}
+		return Remaining.IsEmpty();
 	}
 
 	void FTouchFenceCache::SharedFenceCallback(HANDLE Handle, TEObjectEvent Event, void* Info)
@@ -378,7 +422,7 @@ namespace UE::TouchEngine::D3DX12
 				This->SharedFences.RemoveAndCopyValue(Handle, SharedFence);
 				UE_LOG(LogTouchEngineD3D12RHI, Verbose, TEXT("Releasing SharedFence Handle %p '%s'"), Handle, *SharedFence.DebugName);
 			}
-			This->OnSharedFenceReleasedByTouchEngine(SharedFence);
+			This->OnFenceReleasedByTouchEngine();
 		}
 	}
 
@@ -386,19 +430,29 @@ namespace UE::TouchEngine::D3DX12
 	{
 		FTouchFenceCache* This = static_cast<FTouchFenceCache*>(Info);
 		check(This);
-		FScopeLock OwnedFencesLock(&This->OwnedFencesMutex);
-		if (const TSharedRef<FOwnedFenceData>* Owned = This->OwnedFences.Find(Handle))
+		TSharedPtr<FOwnedFenceData> Owned;
 		{
-			if (Owned->Get().UpdateTouchUsage(Event))
+			// Not held below: OnFenceReleasedByTouchEngine takes the locks in the order ReleaseFencesPromiseMutex, SharedFencesMutex, OwnedFencesMutex
+			FScopeLock OwnedFencesLock(&This->OwnedFencesMutex);
+			if (const TSharedRef<FOwnedFenceData>* Found = This->OwnedFences.Find(Handle))
 			{
-				FScopeLock Lock(&This->ReadyForUsageMutex);
-				This->ReadyForUsage.Enqueue(*Owned);
+				Owned = *Found;
 			}
-			if (Event == TEObjectEventRelease)
-			{
-				UE_LOG(LogTouchEngineD3D12RHI, Verbose, TEXT("Releasing OwnedFence Handle %p '%s'"), Handle, *Owned->Get().GetFenceData()->DebugName);
-				This->OnOwnedFenceReleasedByTouchEngine(*Owned);
-			}
+		}
+		if (!Owned)
+		{
+			return;
+		}
+		
+		if (Owned->UpdateTouchUsage(Event) && !This->bIsGettingDestroyed)
+		{
+			FScopeLock Lock(&This->ReadyForUsageMutex);
+			This->ReadyForUsage.Enqueue(Owned);
+		}
+		if (Event == TEObjectEventRelease)
+		{
+			UE_LOG(LogTouchEngineD3D12RHI, Verbose, TEXT("Releasing OwnedFence Handle %p '%s'"), Handle, *Owned->GetFenceData()->DebugName);
+			This->OnFenceReleasedByTouchEngine();
 		}
 	}
 }

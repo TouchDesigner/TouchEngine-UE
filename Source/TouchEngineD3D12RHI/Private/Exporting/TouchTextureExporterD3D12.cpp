@@ -49,16 +49,11 @@ namespace UE::TouchEngine::D3DX12
 		FinishRenderingTasks.Next([this, Promise = MoveTemp(Promise)](auto) mutable
 		{
 			UE_LOG(LogTouchEngineD3D12RHI, Log, TEXT("[FTouchTextureExporterD3D12::SuspendAsyncTasks] ... Done suspending the Async Tasks. About to release textures..."))
-			ReleaseTextures().Next([this, Promise = MoveTemp(Promise)](auto) mutable
+			ReleaseTextures().Next([Promise = MoveTemp(Promise)](auto) mutable
 			{
-				// After all the textures are released, we are ready to wait for the fences to be released, as they will still create callbacks.
-				UE_LOG(LogTouchEngineD3D12RHI, Log, TEXT("[FTouchTextureExporterD3D12::SuspendAsyncTasks] ... Done releasing the textures. About to release the fences..."))
-				FenceCache->ReleaseFences().Next([this, Promise = MoveTemp(Promise)](auto) mutable
-				{
-					// When the fences are released, we are ready to be destroyed
-					UE_LOG(LogTouchEngineD3D12RHI, Log, TEXT("[FTouchTextureExporterD3D12::SuspendAsyncTasks] ... Done releasing the fences. Ready to be destroyed."))
-					Promise.SetValue({});
-				});
+				// The fences are shared with the importer: the resource provider releases them once both are suspended
+				UE_LOG(LogTouchEngineD3D12RHI, Log, TEXT("[FTouchTextureExporterD3D12::SuspendAsyncTasks] ... Done releasing the textures."))
+				Promise.SetValue({});
 			});
 		});
 

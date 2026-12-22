@@ -69,7 +69,11 @@ namespace UE::TouchEngine
 		void GetTextureBackFromTE(const TouchObject<TEInstance>& Instance);
 	protected:
 		void SetTextureRHI_RenderThread(const FTextureRHIRef& SharedTextureRHI);
-		void SetTouchRepresentation_RenderThread(TouchObject<TETexture>&& InTouchRepresentation, const TFunctionRef<void(const TouchObject<TETexture>&)>& InRegisterTouchCallback);
+		/**
+		 * @param InTouchRepresentation A new TouchEngine texture for the shared resource. Each export creates one.
+		 * @param EventHandle The handle TouchEngine passes to the callback for this representation's events
+		 */
+		void SetTouchRepresentation_RenderThread(TouchObject<TETexture>&& InTouchRepresentation, void* EventHandle, const TFunctionRef<void(const TouchObject<TETexture>&)>& InRegisterTouchCallback);
 		
 		void OnTouchTextureUseUpdate(void* Handle, TEObjectEvent Event, void* Info);
 		static void OnSemaphoreUsageChangedForTextureTransferFromTE(void* Semaphore, TEObjectEvent Event, void* Info);
@@ -87,14 +91,23 @@ namespace UE::TouchEngine
 		std::atomic_bool bWasEverUsedByTouchEngine = false;
 		std::atomic_bool bIsInUsedByDynVars = false;
 		std::atomic_bool bIsInUseByTouchEngine = false;
+		/** True once TouchEngine has released every representation of this texture */
 		std::atomic_bool bReceivedReleaseEvent = false;
 
 		FTouchTextureTransfer TETextureTransfer;
 		TouchObject<TEInstance> TouchInstance;
 		
-		/** You must acquire this in order to ReleasePromise. */
+		/** You must acquire this in order to ReleasePromise, LiveRepresentations and RepresentationsInUse. */
 		FCriticalSection TouchEngineMutex;
 		TOptional<TPromise<FOnTouchReleaseTexture>> ReleasePromise;
+		/**
+		 * The representations TouchEngine has not released yet, by event handle. Every export shares the texture again, and TouchEngine
+		 * sends the events of all of them to this object: an event of an older one must not decide for the current one.
+		 * Counted, as Windows can give a new handle the value of one that was just closed, before its Release event arrives.
+		 */
+		TMap<void*, int32> LiveRepresentations;
+		/** The number of BeginUse not yet matched by an EndUse, by event handle */
+		TMap<void*, int32> RepresentationsInUse;
 		
 		// In rare case, there is possibility that the object got destroyed and the callbacks still fire.
 		bool bDestroyed = false;

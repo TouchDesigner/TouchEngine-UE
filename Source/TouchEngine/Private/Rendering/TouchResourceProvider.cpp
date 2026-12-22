@@ -24,6 +24,36 @@ namespace UE::TouchEngine
 	void FTouchResourceProvider::ConfigureInstance(const TouchObject<TEInstance>& InInstance)
 	{
 		Instance = InInstance;
+		ResetExportablePixelTypes();
+	}
+
+	bool FTouchResourceProvider::CanExportPixelFormat(TEInstance& InInstance, EPixelFormat Format)
+	{
+		FScopeLock Lock(&ExportablePixelTypesLock);
+		return GetExportablePixelTypes_Locked(InInstance).Contains(Format);
+	}
+
+	TSet<EPixelFormat> FTouchResourceProvider::GetExportablePixelTypes(TEInstance& InInstance)
+	{
+		FScopeLock Lock(&ExportablePixelTypesLock);
+		return GetExportablePixelTypes_Locked(InInstance);
+	}
+
+	const TSet<EPixelFormat>& FTouchResourceProvider::GetExportablePixelTypes_Locked(TEInstance& InInstance)
+	{
+		if (ExportablePixelTypesInstance != &InInstance || ExportablePixelTypes.IsEmpty())
+		{
+			ExportablePixelTypes = QueryExportablePixelTypes(InInstance);
+			ExportablePixelTypesInstance = &InInstance;
+		}
+		return ExportablePixelTypes;
+	}
+
+	void FTouchResourceProvider::ResetExportablePixelTypes()
+	{
+		FScopeLock Lock(&ExportablePixelTypesLock);
+		ExportablePixelTypes.Empty();
+		ExportablePixelTypesInstance = nullptr;
 	}
 
 	TFuture<TouchObject<TETexture>> FTouchResourceProvider::ExportTextureToTouchEngine_AnyThread(const FTouchExportParameters& Params)
@@ -50,5 +80,6 @@ namespace UE::TouchEngine
 	void FTouchResourceProvider::ClearSavedInstance()
 	{
 		Instance.reset();
+		ResetExportablePixelTypes();
 	}
 }

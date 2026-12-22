@@ -20,6 +20,7 @@
 #include "Rendering/TouchResourceProvider.h"
 #include "Rendering/Importing/ITouchImportTexture.h"
 #include "Tasks/Task.h"
+#include "UObject/GarbageCollection.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
 #include "Util/TouchEngineStatsGroup.h"
@@ -67,7 +68,9 @@ namespace UE::TouchEngine
 	
 	TFuture<FTouchTextureImportResult> FTouchTextureImporter::ImportTexture_AnyThread(const FTouchImportParameters& LinkParams, const TSharedPtr<FTouchFrameCooker>& FrameCooker)
 	{
-		if (TaskSuspender.IsSuspended())
+		// Start the task before anything else: checking IsSuspended first would race with SuspendAsyncTasks
+		FTaskSuspender::FTaskTracker TaskToken = TaskSuspender.StartTask();
+		if (!TaskToken)
 		{
 			UE_LOG(LogTouchEngine, Warning, TEXT("FTouchTextureLinker is suspended. Your task will be ignored."));
 			return MakeFulfilledPromise<FTouchTextureImportResult>(FTouchTextureImportResult{ EImportResultType::Cancelled }).GetFuture();
@@ -75,31 +78,15 @@ namespace UE::TouchEngine
 
 		// Here we just want to start the texture transfer, but this will be processed later on in the render thread
 		LinkParams.TETextureTransfer = GetTextureTransfer(LinkParams);
-		
-		// FTaskSuspender::FTaskTracker TaskToken = TaskSuspender.StartTask();
+
 		TPromise<FTouchTextureImportResult> Promise;
 		TFuture<FTouchTextureImportResult> Future = Promise.GetFuture()
-			.Next([TaskToken = TaskSuspender.StartTask()](auto Result) // The task token will be auto deleted after this promise is done
+			.Next([TaskToken = MoveTemp(TaskToken)](auto Result) // The task token will be auto deleted after this promise is done
 			{
 				return Result;
 			});
 
-		bool bIsInProgress;
-		{
-			FScopeLock Lock(&LinkDataMutex);
-			const FTouchTextureLinkData& TextureLinkData = LinkData.FindOrAdd(LinkParams.Identifier);
-			bIsInProgress = TextureLinkData.bIsInProgress;
-		}
-		
-		if (ensure(!bIsInProgress))
-		{
-			ExecuteLinkTextureRequest_AnyThread(MoveTemp(Promise), LinkParams, FrameCooker);
-		}
-		else // with the way the flow has been refactored, this is not supposed to happen anymore
-		{
-			Promise.SetValue(FTouchTextureImportResult::MakeCancelled());
-		}
-		
+		ExecuteLinkTextureRequest_AnyThread(MoveTemp(Promise), LinkParams, FrameCooker);
 		return Future;
 	}
 
@@ -233,6 +220,7 @@ namespace UE::TouchEngine
 	{
 		if (TaskSuspender.IsSuspended())
 		{
+			ReturnTextureToTouchEngine(LinkParams);
 			Promise.SetValue(FTouchTextureImportResult::MakeFailure());
 			return;
 		}
@@ -250,6 +238,7 @@ namespace UE::TouchEngine
 		UTexture2D* UEDestinationTexture = GetOrCreateUTextureMatchingMetaData(TETextureMetadata, LinkParams, bAccessRHIViaReferenceTexture);
 		if (!ensure(IsValid(UEDestinationTexture)))
 		{
+			ReturnTextureToTouchEngine(LinkParams);
 			Promise.SetValue(FTouchTextureImportResult::MakeFailure());
 			return;
 		}
@@ -260,6 +249,7 @@ namespace UE::TouchEngine
 			const TSharedPtr<FTouchTextureImporter> ThisPin = WeakThis.Pin();
 			if (!ThisPin || ThisPin->TaskSuspender.IsSuspended())
 			{
+				ReturnTextureToTouchEngine(LinkParams);
 				return;
 			}
 			
@@ -289,8 +279,13 @@ namespace UE::TouchEngine
 					FScopeLock Lock(&ThisPin->LinkDataMutex);
 					FTouchTextureLinkData& TextureLinkData = ThisPin->LinkData.FindOrAdd(LinkParams.Identifier);
 					TextureLinkData.UnrealTexture = UEDestinationTexture;
-					TextureLinkData.bIsInProgress = false;
 				}
+			}
+			else
+			{
+				UE_LOG(LogTouchEngine, Error, TEXT("[FTouchTextureImporter::ExecuteLinkTextureRequest_AnyThread] Unable to copy the texture of output `%s` for frame `%lld`: the %s is missing"),
+					*LinkParams.Identifier.ToString(), LinkParams.FrameData.FrameID, PlatformTexture ? TEXT("destination texture") : TEXT("TouchEngine texture"));
+				ReturnTextureToTouchEngine(LinkParams);
 			}
 		}); // ~ENQUEUE_RENDER_COMMAND(CopyRHI)
 		
@@ -345,10 +340,18 @@ namespace UE::TouchEngine
 				DECLARE_SCOPE_CYCLE_COUNTER(TEXT("    III.A.1.1 [AT] Link Texture Import - Create UTexture"), STAT_TE_III_A_1_1, STATGROUP_TouchEngine);
 				const FString Name = FString::Printf(TEXT("%s [%lld:%f]"), *LinkParams.Identifier.ToString(), LinkParams.FrameData.FrameID, FPlatformTime::Seconds() - GStartTime);
 				const FName UniqueName = MakeUniqueObjectName(GetTransientPackage(), UTexture2D::StaticClass(), FName(Name));
+				// Objects created outside the game thread get the Async flag, which GC treats like the root set, and nothing clears it:
+				// the texture would never be collected after RemoveFromRoot. Root it, then clear the flag, with GC held off in between.
+				FGCScopeGuard GCGuard;
 				UEDestinationTexture = UTexture2D::CreateTransient(TETextureMetadata.SizeX, TETextureMetadata.SizeY, TETextureMetadata.PixelFormat, UniqueName);
+				if (!UEDestinationTexture)
+				{
+					return nullptr;
+				}
 				UEDestinationTexture->NeverStream = true;
 				UEDestinationTexture->SRGB = TETextureMetadata.IsSRGB;
 				UEDestinationTexture->AddToRoot();
+				UEDestinationTexture->ClearInternalFlags(EInternalObjectFlags::Async);
 			}
 			{
 				DECLARE_SCOPE_CYCLE_COUNTER(TEXT("    III.A.1.2 [AT] Link Texture Import - Update Resource"), STAT_TE_III_A_1_2, STATGROUP_TouchEngine);
@@ -404,6 +407,32 @@ namespace UE::TouchEngine
 			FScopeLock Lock(&KeepTexturesAliveMutex);
 			KeepTexturesAliveForCopy.Add({TETexture, CopyArgs.TargetRHI});
 		}
+		else
+		{
+			// A successful copy hands the texture back in ReleaseMutex_RenderThread. A failed one must too, or TouchEngine waits for it.
+			ReturnTextureToTouchEngine(CopyArgs.RequestParams);
+		}
+	}
+
+	void FTouchTextureImporter::ReturnTextureToTouchEngine(const FTouchImportParameters& ImportParams)
+	{
+		// Only when GetTextureTransfer took the texture from TouchEngine. Hand it back with TouchEngine's own semaphore and value:
+		// nothing was done to it on our side, so TouchEngine only waits for its own work.
+		const FTouchTextureTransfer& Transfer = ImportParams.TETextureTransfer;
+		if (Transfer.Result != TEResultSuccess || !Transfer.Semaphore || !ImportParams.Instance || !ImportParams.TETexture)
+		{
+			return;
+		}
+		const TEResult Result = TEInstanceAddTextureTransfer(ImportParams.Instance, ImportParams.TETexture, Transfer.Semaphore, Transfer.WaitValue);
+		UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceAddTextureTransfer(TEInstance: '%p', texture: '%p', semaphore: '%p', waitValue: '%lld') [Thread: '%s', Identifier: '%s', returning an uncopied texture]  =>  Returned '%s'"),
+			ImportParams.Instance.get(),
+			ImportParams.TETexture.get(),
+			Transfer.Semaphore.get(),
+			Transfer.WaitValue,
+			*GetCurrentThreadStr(),
+			*ImportParams.Identifier.ToString(),
+			*TEResultToString(Result)
+		)
 	}
 
 	void FTouchTextureImporter::RemoveUnusedAliveTextures()

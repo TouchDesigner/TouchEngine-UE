@@ -26,6 +26,8 @@ THIRD_PARTY_INCLUDES_START
 THIRD_PARTY_INCLUDES_END
 #include "Windows/HideWindowsPlatformTypes.h"
 
+#include <atomic>
+
 namespace UE::TouchEngine::D3DX12
 {
 	class FTouchFenceCache : public TSharedFromThis<FTouchFenceCache>
@@ -62,7 +64,12 @@ namespace UE::TouchEngine::D3DX12
 		 */
 		TSharedPtr<FFenceData> GetOrCreateOwnedFence_AnyThread(bool bForceNewFence = false);
 		
-		/** To be called before destruction, to ensure that all the fence have fired their callbacks before we destroy this class */
+		/**
+		 * To be called before destruction, once nothing uses the fences anymore (the exporter and the importer are suspended), to ensure
+		 * that all the fences have fired their callbacks before we destroy this class.
+		 * The future completes once TouchEngine has released every fence, or after ReleaseFencesTimeoutSeconds. It never completes
+		 * inside a TouchEngine callback or while this class holds a lock: its continuations can destroy this object.
+		 */
 		TFuture<FTouchSuspendResult> ReleaseFences();
 
 	private:
@@ -109,7 +116,8 @@ namespace UE::TouchEngine::D3DX12
 		/** Created using GetOrCreateSharedFence */
 		TMap<HANDLE, FSharedFenceData> SharedFences;
 
-		uint64 LastCreatedID = 0;
+		/** Only used for debug names */
+		std::atomic<uint64> LastCreatedID = 0;
 
 		/** Created using CreateUnrealOwnedFence */
 		TMap<HANDLE, TSharedRef<FOwnedFenceData>> OwnedFences;
@@ -127,16 +135,30 @@ namespace UE::TouchEngine::D3DX12
 		static void	SharedFenceCallback(HANDLE Handle, TEObjectEvent Event, void* TE_NULLABLE Info);
 		static void	OwnedFenceCallback(HANDLE Handle, TEObjectEvent Event, void* TE_NULLABLE Info);
 		
-		/** Function called when the given SharedFence receives the event TEObjectEventRelease from TouchEngine. Note that the SharedFence is about to be deleted. */
-		void OnSharedFenceReleasedByTouchEngine(const FSharedFenceData& SharedFence);
-		/** Function called when the given OwnedFence receives the event TEObjectEventRelease from TouchEngine. */
-		void OnOwnedFenceReleasedByTouchEngine(TSharedRef<FOwnedFenceData> OwnedFence);
-		bool AreAllFencesReleased();
+		/** Called when a fence receives the event TEObjectEventRelease from TouchEngine. Must be called without holding any lock of this class. */
+		void OnFenceReleasedByTouchEngine();
+		/**
+		 * True once TouchEngine has released every fence: shared fences are removed on their Release event, and owned fences record it.
+		 * Takes SharedFencesMutex, then OwnedFencesMutex. Lock order: ReleaseFencesPromiseMutex, SharedFencesMutex, OwnedFencesMutex.
+		 */
+		bool AreAllFencesReleased(bool bLogRemaining = false);
+		/** Completes ReleaseFencesPromise on a background task, if it is still pending and bOnlyIfAllReleased allows it */
+		void TryCompleteReleaseFences(bool bOnlyIfAllReleased);
+
+		/** How long ReleaseFences waits for TouchEngine to release the fences, before it completes anyway */
+		static constexpr float ReleaseFencesTimeoutSeconds = 10.f;
 
 		FCriticalSection ReleaseFencesPromiseMutex;
+		/** Set by ReleaseFences, and moved out (so completed once) when the fences are released or after the timeout */
 		TOptional<TPromise<FTouchSuspendResult>> ReleaseFencesPromise;
 
-		bool bIsGettingDestroyed = false;
+		std::atomic<bool> bIsGettingDestroyed = false;
+
+		/**
+		 * Set when ReleaseFences times out. TouchEngine still holds some fences, whose callbacks point to this object, and our references to them
+		 * are gone, so the callbacks cannot be cleared: this object is kept alive (leaked) so that those callbacks stay safe.
+		 */
+		TSharedPtr<FTouchFenceCache> KeepAliveForTouchEngineCallbacks;
 	};
 
 }

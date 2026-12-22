@@ -86,8 +86,10 @@ namespace UE::TouchEngine
 	public:
 		int32 PoolSize = 20;
 
+		/** Returns null when the texture cannot be exported, or once the exporter is suspended. */
 		TSharedPtr<FExportedTouchTexture> GetOrCreateTexture(UTexture* InTexture);
 		
+		/** Moves the textures between the pools and releases the ones not needed. Does nothing once the exporter is suspended. */
 		void TexturePoolMaintenance();
 
 		/** Waits for TouchEngine to release the textures and then proceeds to destroy them. */
@@ -131,6 +133,7 @@ namespace UE::TouchEngine
 		/** Tracks the tasks of releasing textures. */
 		FTaskSuspender PendingTextureReleases;
 		
+		/** Guards CachedInputTextures, FutureTexturesToPool and TexturePool */
 		FCriticalSection PooledTextureMutex;
 	};
 }

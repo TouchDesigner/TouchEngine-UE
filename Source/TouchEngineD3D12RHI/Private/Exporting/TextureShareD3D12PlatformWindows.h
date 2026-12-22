@@ -88,6 +88,7 @@ namespace UE::TouchEngine::D3DX12
 		PSID pAdminSID = nullptr;
 		PACL pACL = nullptr;
 		PSECURITY_DESCRIPTOR pSD = nullptr;
-		SECURITY_ATTRIBUTES sa;
+		/** If Initialize fails, the shared handles get the default security descriptor */
+		SECURITY_ATTRIBUTES sa = { sizeof(SECURITY_ATTRIBUTES), nullptr, false };
 	};
 }

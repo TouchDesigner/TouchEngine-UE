@@ -33,6 +33,7 @@ namespace UE::TouchEngine::D3DX12
 	public:
 
 		FTouchTextureImporterD3D12(ID3D12Device* Device, TSharedRef<FTouchFenceCache> FenceCache);
+		virtual ~FTouchTextureImporterD3D12() override;
 	
 	protected:
 
@@ -47,10 +48,10 @@ namespace UE::TouchEngine::D3DX12
 		using TComPtr = Microsoft::WRL::ComPtr<T>;
 		
 		ID3D12Device* Device;
+		/** Guards CachedTextures */
+		FCriticalSection CachedTexturesMutex;
 		TMap<HANDLE, TSharedRef<FTouchImportTextureD3D12>> CachedTextures;
 		TSharedRef<FTouchFenceCache> FenceCache;
-
-		TSharedPtr<FTouchImportTextureD3D12> GetSharedTexture(HANDLE Handle) const;
 		
 		static void TextureCallback(HANDLE Handle, TEObjectEvent Event, void* TE_NULLABLE Info);
 	};

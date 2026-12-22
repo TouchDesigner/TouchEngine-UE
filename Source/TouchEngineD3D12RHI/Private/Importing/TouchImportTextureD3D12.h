@@ -42,6 +42,7 @@ namespace UE::TouchEngine::D3DX12
 		FTouchImportTextureD3D12(
 			const FTextureRHIRef& TextureRHI,
 			Microsoft::WRL::ComPtr<ID3D12Resource> SourceResource,
+			DXGI_FORMAT InFormat,
 			TSharedRef<FTouchFenceCache> FenceCache,
 			TSharedRef<FTouchFenceCache::FFenceData> ReleaseMutexSemaphore
 			);
@@ -64,6 +65,8 @@ namespace UE::TouchEngine::D3DX12
 
 		FTextureRHIRef DestTextureRHI;
 		Microsoft::WRL::ComPtr<ID3D12Resource> SourceResource;
+		/** The typed format of the texture, as TouchEngine gives it (the resource's own format can be typeless) */
+		DXGI_FORMAT Format;
 		
 		TSharedRef<FTouchFenceCache> FenceCache;
 		TSharedRef<FTouchFenceCache::FFenceData> ReleaseMutexSemaphore;

@@ -78,14 +78,28 @@ namespace UE::TouchEngine::D3DX12
 	 */
 	void FTextureShareD3D12SharedResourceSecurityAttributes::Release()
 	{
+		// Nulled, as this runs on an Initialize failure and again from the destructor
 		if (pEveryoneSID)
+		{
 			FreeSid(pEveryoneSID);
+			pEveryoneSID = nullptr;
+		}
 		if (pAdminSID)
+		{
 			FreeSid(pAdminSID);
+			pAdminSID = nullptr;
+		}
 		if (pACL)
+		{
 			LocalFree(pACL);
+			pACL = nullptr;
+		}
 		if (pSD)
+		{
 			LocalFree(pSD);
+			pSD = nullptr;
+		}
+		sa.lpSecurityDescriptor = nullptr;
 	}
 
 	bool FTextureShareD3D12SharedResourceSecurityAttributes::Initialize()

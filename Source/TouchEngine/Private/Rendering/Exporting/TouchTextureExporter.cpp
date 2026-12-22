@@ -28,7 +28,9 @@ namespace UE::TouchEngine
 {
 	TFuture<TouchObject<TETexture>> FTouchTextureExporter::ExportTextureToTouchEngine_AnyThread(const FTouchExportParameters& ParamsConst)
 	{
-		if (TaskSuspender.IsSuspended())
+		// Tracked until the export is done, so that suspending the exporter waits for it before the textures are released
+		FTaskSuspender::FTaskTracker TaskToken = TaskSuspender.StartTask();
+		if (!TaskToken)
 		{
 			UE_LOG(LogTouchEngine, Warning, TEXT("[ExportTextureToTouchEngine_AnyThread[%s]] FTouchTextureExporter is suspended. Your task will be ignored."), *GetCurrentThreadStr());
 			return MakeFulfilledPromise<TouchObject<TETexture>>(nullptr).GetFuture();
@@ -40,7 +42,7 @@ namespace UE::TouchEngine
 		TFuture<TouchObject<TETexture>> Future = Promise.GetFuture();
 
 		// 1. We get a Texture to copy onto
-		EnqueueShareTexture(ParamsConst).Next([Promise = MoveTemp(Promise), ParamsConst, WeakThis = AsWeak()]
+		EnqueueShareTexture(ParamsConst).Next([Promise = MoveTemp(Promise), ParamsConst, WeakThis = AsWeak(), TaskToken = MoveTemp(TaskToken)]
 			(TSharedPtr<FExportedTouchTexture> ExportedTexture) mutable
 		{
 			// We are now supposed to be in render thread. It is technically possible that this runs in GameThread
@@ -53,7 +55,6 @@ namespace UE::TouchEngine
 				Promise.SetValue(nullptr);
 				return;
 			}
-			UE_LOG(LogTouchEngine, Verbose, TEXT("[ExportTextureToTE_AnyThread[%s]] EnqueueShareTexture(ParamsConst).Next => returned texture '%s' for input '%s' on frame %lld"), *GetCurrentThreadStr(), *ExportedTexture->DebugName, *ParamsConst.ParameterName.ToString(), ParamsConst.FrameData.FrameID)
 
 			if (!ExportedTexture)
 			{
@@ -66,8 +67,14 @@ namespace UE::TouchEngine
 				*GetCurrentThreadStr(),
 				*ExportedTexture->DebugName, *ParamsConst.GetDebugDescription());
 
-			const TouchObject<TETexture>& TouchTexture = ExportedTexture->GetTouchRepresentation_RenderThread();
-			check(TouchTexture);
+			// A copy, not a reference: Release() can reset the texture's own reference
+			const TouchObject<TETexture> TouchTexture = ExportedTexture->GetTouchRepresentation_RenderThread();
+			if (!TouchTexture)
+			{
+				UE_LOG(LogTouchEngine, Error, TEXT("[ExportTextureToTE_AnyThread[%s]] The texture '%s' has no TouchEngine representation. %s"), *GetCurrentThreadStr(), *ExportedTexture->DebugName, *ParamsConst.GetDebugDescription());
+				Promise.SetValue(nullptr);
+				return;
+			}
 
 			const FTouchExportParameters Params{ParamsConst};
 			{
@@ -99,6 +106,12 @@ namespace UE::TouchEngine
 		}
 			
 		FScopeLock Lock(&PooledTextureMutex);
+		if (IsSuspended())
+		{
+			// ReleaseTextures has run or is about to: a texture added now would never be released
+			UE_LOG(LogTouchEngine, Warning, TEXT("[TExportedTouchTextureCache::GetOrCreateTexture] FTouchTextureExporter is suspended. Texture `%s` will not be exported."), *InTexture->GetFullName());
+			return nullptr;
+		}
 
 		TSharedPtr<FExportedTouchTexture> ExportedPlatformTexture;
 		UE_LOG(LogTouchEngine, Verbose, TEXT("[TExportedTouchTextureCache::GetOrCreateTexture] Overall Pool Size: %d   Pool: %d   Cached: %d   Future: %d"),
@@ -111,10 +124,10 @@ namespace UE::TouchEngine
 			check(!TextureData->ExportedPlatformTexture->IsInUseByTouchEngine())
 			ExportedPlatformTexture = TextureData->ExportedPlatformTexture;
 		}
-		else
+		else if (const TSharedPtr<FTextureData> NewTextureData = CreatePooledTexture(InTexture))
 		{
 			// Otherwise, we just create a new one
-			ExportedPlatformTexture = CreatePooledTexture(InTexture)->ExportedPlatformTexture;
+			ExportedPlatformTexture = NewTextureData->ExportedPlatformTexture;
 			bIsNewTexture = true;
 		}
 
@@ -132,6 +145,14 @@ namespace UE::TouchEngine
 
 	void FTouchTextureExporter::TexturePoolMaintenance()
 	{
+		// GetOrCreateTexture and ReleaseTextures change the same pools
+		FScopeLock Lock(&PooledTextureMutex);
+		if (IsSuspended())
+		{
+			// ReleaseTextures has run or is about to, and releases every texture itself
+			return;
+		}
+		
 		TArray<TSharedRef<FTextureData>> TexturesToPool;
 		TArray<TSharedRef<FTextureData>> TexturesToWait;
 		TArray<TSharedRef<FTextureData>> TexturesToRelease;
@@ -206,29 +227,24 @@ namespace UE::TouchEngine
 
 	TFuture<FTouchSuspendResult> FTouchTextureExporter::ReleaseTextures()
 	{
-		FScopeLock Lock(&PooledTextureMutex);
-			
-		for (TSharedRef<FTextureData>& TextureData : CachedInputTextures)
+		// Taken out under the lock and released after it: the releases, and the suspend below, can complete inline, and the end of that
+		// chain destroys this exporter, possibly on another thread. Nothing must still hold one of its locks then.
+		TArray<TSharedRef<FTextureData>> TexturesToRelease;
+		{
+			FScopeLock Lock(&PooledTextureMutex);
+			TexturesToRelease.Append(MoveTemp(CachedInputTextures));
+			TexturesToRelease.Append(MoveTemp(FutureTexturesToPool));
+			TexturesToRelease.Append(MoveTemp(TexturePool));
+			CachedInputTextures.Empty();
+			FutureTexturesToPool.Empty();
+			TexturePool.Empty();
+		}
+		for (TSharedRef<FTextureData>& TextureData : TexturesToRelease)
 		{
 			ReleaseTexture(TextureData->ExportedPlatformTexture);
 		}
-		CachedInputTextures.Empty();
-		check(CachedInputTextures.IsEmpty());
+		TexturesToRelease.Empty();
 
-		for (const TSharedRef<FTextureData>& TextureData : FutureTexturesToPool)
-		{
-			ReleaseTexture(TextureData->ExportedPlatformTexture);
-		}
-		FutureTexturesToPool.Empty();
-		check(FutureTexturesToPool.IsEmpty());
-			
-		for (const TSharedRef<FTextureData>& TextureData : TexturePool)
-		{
-			ReleaseTexture(TextureData->ExportedPlatformTexture);
-		}
-		TexturePool.Empty();
-		check(TexturePool.IsEmpty());
-			
 		TPromise<FTouchSuspendResult> Promise;
 		TFuture<FTouchSuspendResult> Future = Promise.GetFuture();
 		// Once all the texture clean-ups are done, we can tell whoever is waiting that the rendering resources have been cleared up.
@@ -294,11 +310,12 @@ namespace UE::TouchEngine
 	{
 		check(InTexture)
 
-		UE_LOG(LogTemp, Verbose, TEXT("[TExportedTouchTextureCache::ShareTexture] for texture `%s`"), *InTexture->GetName());
+		UE_LOG(LogTouchEngine, Verbose, TEXT("[TExportedTouchTextureCache::CreatePooledTexture] for texture `%s`"), *InTexture->GetName());
 
 		const TSharedPtr<FExportedTouchTexture> ExportedTexture = CreateTexture(InTexture);
-		if (!ensure(ExportedTexture))
+		if (!ExportedTexture)
 		{
+			UE_LOG(LogTouchEngine, Error, TEXT("[TExportedTouchTextureCache::CreatePooledTexture] Unable to create a texture to export `%s`"), *InTexture->GetName());
 			return nullptr;
 		}
 
@@ -321,6 +338,17 @@ namespace UE::TouchEngine
 			{
 				UE_LOG(LogTouchEngine, Verbose, TEXT("[TExportedTouchTextureCache::FindSuitableTextureFromPool] reusing pooled texture '%s' for UTexture `%s`"), *TextureData->ExportedPlatformTexture->DebugName, *InTexture->GetFullName());
 
+				// TexturePoolMaintenance only asks for the transfer when the texture leaves CachedInputTextures. A texture that was still
+				// in use then went through FutureTexturesToPool, and TouchEngine may have added its transfer later: ask again before
+				// the copy, so the copy waits for TouchEngine to be done with the texture.
+				if (TextureData->ExportedPlatformTexture->WasEverUsedByTouchEngine())
+				{
+					if (const TSharedPtr<FTouchResourceProvider> Provider = WeakProvider.Pin())
+					{
+						TextureData->ExportedPlatformTexture->GetTextureBackFromTE(Provider->GetInstance());
+					}
+				}
+
 				TextureData->DebugName = TextureData->ExportedPlatformTexture->DebugName;
 				TSharedPtr<FTextureData> SuitableTextureFromPool = TextureData;
 
@@ -334,7 +362,8 @@ namespace UE::TouchEngine
 
 	void FTouchTextureExporter::ReleaseTexture(TSharedRef<FExportedTouchTexture>& Texture)
 	{
-		// This will keep the Texture valid for as long as TE is using the texture, which is why we pass it to the lambda capture
+		// This will keep the Texture valid for as long as TE is using the texture, which is why we pass it to the lambda capture.
+		// The task token is null once ReleaseTextures has suspended PendingTextureReleases, which only waits for the releases started before.
 		Texture->Release()
 			.Next([this, Texture, TaskToken = PendingTextureReleases.StartTask()](auto)
 			{

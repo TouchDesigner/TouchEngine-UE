@@ -18,6 +18,7 @@
 #include "d3d12.h"
 #include "Windows/HideWindowsPlatformTypes.h"
 #include "D3D12TouchUtils.h"
+#include "Logging.h"
 
 #include "Exporting/TouchTextureExporterD3D12.h"
 #include "ITouchEngineModule.h"
@@ -64,7 +65,7 @@ namespace UE::TouchEngine::D3DX12
 
 		virtual TEGraphicsContext* GetContext() const override;
 		virtual FTouchLoadInstanceResult ValidateLoadedTouchEngine() override;
-		virtual TSet<EPixelFormat> GetExportablePixelTypes(TEInstance& InInstance) override;
+		virtual TSet<EPixelFormat> QueryExportablePixelTypes(TEInstance& InInstance) override;
 		virtual TFuture<FTouchSuspendResult> SuspendAsyncTasks_GameThread() override;
 
 	protected:
@@ -136,7 +137,7 @@ namespace UE::TouchEngine::D3DX12
 		return FTouchLoadInstanceResult::MakeSuccess();
 	}
 	
-	TSet<EPixelFormat> FTouchEngineD3X12ResourceProvider::GetExportablePixelTypes(TEInstance& InInstance)
+	TSet<EPixelFormat> FTouchEngineD3X12ResourceProvider::QueryExportablePixelTypes(TEInstance& InInstance)
 	{
 		int32 Count = 0;
 		const TEResult ResultGettingCount = TEInstanceGetSupportedD3DFormats(&InInstance, nullptr, &Count);
@@ -202,9 +203,16 @@ namespace UE::TouchEngine::D3DX12
 		TArray<TFuture<FTouchSuspendResult>> Futures;
 		Futures.Emplace(TextureExporter->SuspendAsyncTasks());
 		Futures.Emplace(TextureImporter->SuspendAsyncTasks());
-		FFutureSyncPoint::SyncFutureCompletion<FTouchSuspendResult>(Futures, [Promise = MoveTemp(Promise)]() mutable
+		// The fences are shared by the exporter and the importer: release them once neither can use them anymore
+		FFutureSyncPoint::SyncFutureCompletion<FTouchSuspendResult>(Futures, [Promise = MoveTemp(Promise), FenceCache = FenceCache]() mutable
 		{
-			Promise.SetValue(FTouchSuspendResult{});
+			UE_LOG(LogTouchEngineD3D12RHI, Log, TEXT("[FTouchEngineD3X12ResourceProvider::SuspendAsyncTasks_GameThread] Exporter and importer suspended. About to release the fences..."))
+			FenceCache->ReleaseFences().Next([Promise = MoveTemp(Promise)](auto) mutable
+			{
+				// When the fences are released, we are ready to be destroyed
+				UE_LOG(LogTouchEngineD3D12RHI, Log, TEXT("[FTouchEngineD3X12ResourceProvider::SuspendAsyncTasks_GameThread] ... Done releasing the fences. Ready to be destroyed."))
+				Promise.SetValue(FTouchSuspendResult{});
+			});
 		});
 		
 		return Future;
