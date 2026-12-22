@@ -41,6 +41,19 @@ The repository doesn't contain the plugin's compiled modules, so the plugin has 
 
 Then [enable the plugin](#enable-the-plugin).
 
+### Run the automated tests
+
+If you change the plugin's source, the plugin's automation tests check how it stores, copies, compares, saves and loads parameter values. They need neither TouchDesigner nor a GPU.
+
+- In the editor: open **Tools > Test Automation**, filter on `TouchEngine`, and run the tests.
+- From a command line:
+
+  ```
+  "<UE folder>\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "<project>.uproject" -ExecCmds="Automation RunTests TouchEngine; Quit" -TestExit="Automation Test Queue Empty" -unattended -nullrhi -nosplash
+  ```
+
+The tests are in `Source/TouchEngine/Private/Tests`.
+
 ## Enable the plugin
 
 1. Open the project in Unreal Engine.
