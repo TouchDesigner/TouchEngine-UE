@@ -3,3 +3,4 @@ Binaries
 *.code-workspace
 *.vs
 *.dmp
+handoff/
