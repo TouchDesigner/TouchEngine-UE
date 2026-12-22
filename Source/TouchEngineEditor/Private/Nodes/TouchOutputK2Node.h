@@ -64,6 +64,6 @@ public:
 	//~ K2Node implementation
 
 	//~ Begin UTouchK2NodeBase implementation
-	virtual bool IsPinCategoryValid(UEdGraphPin* Pin) const override;
+	virtual bool IsPinCategoryValid(const UEdGraphPin* Pin) const override;
 	//~ End UTouchK2NodeBase implementation
 };

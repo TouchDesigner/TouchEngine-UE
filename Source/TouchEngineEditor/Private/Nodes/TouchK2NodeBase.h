@@ -47,10 +47,15 @@ public:
 	//~ Begin K2Node implementation
 	// Implement our own node category
 	virtual FText GetMenuCategory() const override;
+	/**
+	 * Refuses to link the wildcard Value pin to a type this node can't handle, with the reason shown while dragging (and returned to tools that
+	 * link through the schema). Without it the link is made and then silently broken in NotifyPinConnectionListChanged.
+	 */
+	virtual bool IsConnectionDisallowed(const UEdGraphPin* MyPin, const UEdGraphPin* OtherPin, FString& OutReason) const override;
 	//~ End K2Node implementation
 
-	/** Returns whether or not the pin type is valid for a TouchEngine Output */
-	virtual bool IsPinCategoryValid(UEdGraphPin* Pin) const;
+	/** Returns whether or not the pin type can be used for this node's Value pin */
+	virtual bool IsPinCategoryValid(const UEdGraphPin* Pin) const;
 
 	/** Return the name of the category based on input pin */
 	static FName GetCategoryNameChecked(const UEdGraphPin* InPin);
@@ -63,6 +68,9 @@ protected:
 	 * and disconnects the node, instead of leaving it in the execution chain, where the compiler only says "Unexpected node type".
 	 */
 	void ReportInvalidValuePin(FKismetCompilerContext& CompilerContext, UEdGraphPin* ValuePin);
+
+	/** True for a FTouchEngineCHOP or FTouchEngineCHOPChannel pin, the CHOP types the input nodes (Set and Get TouchEngine Input) accept */
+	static bool IsCHOPInputStruct(const UEdGraphPin* Pin);
 
 	/** Common pin names used among the TouchEngine nodes */
 	struct FPinNames

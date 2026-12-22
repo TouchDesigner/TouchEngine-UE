@@ -170,6 +170,12 @@ public:
 	static bool GetVector2DInputLatestByName(UTouchEngineComponentBase* Target, FString VarName, FVector2D& Value, int64& FrameLastUpdated, FString Prefix);
 	UFUNCTION(meta = (BlueprintInternalUseOnly = "true"), BlueprintCallable, Category = "TouchEngine")
 	static bool GetEnumInputLatestByName(UTouchEngineComponentBase* Target, FString VarName, uint8& Value, int64& FrameLastUpdated, FString Prefix);
+	/** The CHOP last given to a CHOP input, with the channel names it was given. */
+	UFUNCTION(meta = (BlueprintInternalUseOnly = "true"), BlueprintCallable, Category = "TouchEngine")
+	static bool GetCHOPInputLatestByName(UTouchEngineComponentBase* Target, FString VarName, FTouchEngineCHOP& Value, int64& FrameLastUpdated, FString Prefix);
+	/** The first channel of the CHOP last given to a CHOP input, the counterpart of setting the input from a single channel. False if it has no channel. */
+	UFUNCTION(meta = (BlueprintInternalUseOnly = "true"), BlueprintCallable, Category = "TouchEngine")
+	static bool GetCHOPChannelInputLatestByName(UTouchEngineComponentBase* Target, FString VarName, FTouchEngineCHOPChannel& Value, int64& FrameLastUpdated, FString Prefix);
 
 	/**
 	 * Force the recreation of the internal Texture Samplers based on the current value of the Texture Filter, AddressX, AddressY, AddressZ, and MipBias.

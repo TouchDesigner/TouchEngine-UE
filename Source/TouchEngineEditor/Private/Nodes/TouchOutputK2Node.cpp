@@ -215,7 +215,7 @@ void UTouchOutputK2Node::NotifyPinConnectionListChanged(UEdGraphPin* Pin)
 	}
 }
 
-bool UTouchOutputK2Node::IsPinCategoryValid(UEdGraphPin* Pin) const
+bool UTouchOutputK2Node::IsPinCategoryValid(const UEdGraphPin* Pin) const
 {
 	const FName PinCategory = Pin->PinType.PinCategory;
 

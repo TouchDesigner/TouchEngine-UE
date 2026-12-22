@@ -185,4 +185,10 @@ void UTouchInputGetK2Node::NotifyPinConnectionListChanged(UEdGraphPin* Pin)
 	}
 }
 
+bool UTouchInputGetK2Node::IsPinCategoryValid(const UEdGraphPin* Pin) const
+{
+	// Reads back what Set TouchEngine Input takes, so CHOP and CHOP channel data too
+	return Super::IsPinCategoryValid(Pin) || IsCHOPInputStruct(Pin);
+}
+
 #undef LOCTEXT_NAMESPACE

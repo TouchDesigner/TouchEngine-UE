@@ -390,20 +390,10 @@ void UTouchInputK2Node::NotifyPinConnectionListChanged(UEdGraphPin* Pin)
 	}
 }
 
-bool UTouchInputK2Node::IsPinCategoryValid(UEdGraphPin* Pin) const
+bool UTouchInputK2Node::IsPinCategoryValid(const UEdGraphPin* Pin) const
 {
-	if(!Super::IsPinCategoryValid(Pin))
-	{
-		// Ensure we allow chop channel data for inputs
-		const UObject* PinSubCategoryObject = Pin->PinType.PinSubCategoryObject.Get();
-		if (PinSubCategoryObject && Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Struct)
-		{
-			return PinSubCategoryObject->GetFName() == TBaseStructure<FTouchEngineCHOP>::Get()->GetFName() ||
-				PinSubCategoryObject->GetFName() == TBaseStructure<FTouchEngineCHOPChannel>::Get()->GetFName();
-		}
-		return false;
-	}
-	return true;
+	// Inputs also take CHOP and CHOP channel data
+	return Super::IsPinCategoryValid(Pin) || IsCHOPInputStruct(Pin);
 }
 
 #undef LOCTEXT_NAMESPACE

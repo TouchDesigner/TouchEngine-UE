@@ -16,6 +16,7 @@
 
 #include "Blueprint/TouchBlueprintFunctionLibrary.h"
 #include "Blueprint/TouchEngineComponent.h"
+#include "Engine/TouchVariables.h"
 
 #include "EdGraphSchema_K2.h"
 #include "Engine/Texture.h"
@@ -105,7 +106,35 @@ void UTouchK2NodeBase::ReportInvalidValuePin(FKismetCompilerContext& CompilerCon
 	BreakAllNodeLinks();
 }
 
-bool UTouchK2NodeBase::IsPinCategoryValid(UEdGraphPin* Pin) const
+bool UTouchK2NodeBase::IsConnectionDisallowed(const UEdGraphPin* MyPin, const UEdGraphPin* OtherPin, FString& OutReason) const
+{
+	// Only judge what the Value pin is about to become: a typed Value pin is checked by the schema's normal type matching, and a wildcard or
+	// exec on the other side, or two pins of the same direction, are left to the schema, which has better reasons for those.
+	if (MyPin && OtherPin && MyPin->PinName == FPinNames::Value && MyPin->Direction != OtherPin->Direction
+		&& MyPin->PinType.PinCategory == UEdGraphSchema_K2::PC_Wildcard
+		&& OtherPin->PinType.PinCategory != UEdGraphSchema_K2::PC_Wildcard
+		&& OtherPin->PinType.PinCategory != UEdGraphSchema_K2::PC_Exec
+		&& !IsPinCategoryValid(OtherPin))
+	{
+		OutReason = FText::Format(LOCTEXT("ValuePinTypeRefused", "{0} can't use a {1} value."),
+			GetNodeTitle(ENodeTitleType::MenuTitle), UEdGraphSchema_K2::TypeToText(OtherPin->PinType)).ToString();
+		return true;
+	}
+	return Super::IsConnectionDisallowed(MyPin, OtherPin, OutReason);
+}
+
+bool UTouchK2NodeBase::IsCHOPInputStruct(const UEdGraphPin* Pin)
+{
+	if (!Pin || Pin->PinType.PinCategory != UEdGraphSchema_K2::PC_Struct)
+	{
+		return false;
+	}
+	const UObject* PinSubCategoryObject = Pin->PinType.PinSubCategoryObject.Get();
+	return PinSubCategoryObject && (PinSubCategoryObject->GetFName() == TBaseStructure<FTouchEngineCHOP>::Get()->GetFName() ||
+		PinSubCategoryObject->GetFName() == TBaseStructure<FTouchEngineCHOPChannel>::Get()->GetFName());
+}
+
+bool UTouchK2NodeBase::IsPinCategoryValid(const UEdGraphPin* Pin) const
 {
 	const FName PinCategory = Pin->PinType.PinCategory;
 

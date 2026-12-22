@@ -136,6 +136,8 @@ namespace FInputGetterFunctionNames //Get the last value passed to the given Dyn
 	static const FName Vector2DInputGetterName(GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetVector2DInputLatestByName));
 	static const FName Vector4InputGetterName(GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetVector4InputLatestByName));
 	static const FName EnumInputGetterName(GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetEnumInputLatestByName));
+	static const FName CHOPInputGetterName(GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetCHOPInputLatestByName));
+	static const FName CHOPChannelInputGetterName(GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetCHOPChannelInputLatestByName));
 }
 
 
@@ -411,6 +413,14 @@ UFunction* UTouchBlueprintFunctionLibrary::FindInputGetterByType(const FName InT
 		else if (StructName == TBaseStructure<FVector4>::Get()->GetFName())
 		{
 			FunctionName = FInputGetterFunctionNames::Vector4InputGetterName;
+		}
+		else if (StructName == TBaseStructure<FTouchEngineCHOP>::Get()->GetFName())
+		{
+			FunctionName = FInputGetterFunctionNames::CHOPInputGetterName;
+		}
+		else if (StructName == TBaseStructure<FTouchEngineCHOPChannel>::Get()->GetFName())
+		{
+			FunctionName = FInputGetterFunctionNames::CHOPChannelInputGetterName;
 		}
 	}
 	else if (InType == FTouchEngineType::PC_Enum)
@@ -1376,6 +1386,47 @@ bool UTouchBlueprintFunctionLibrary::GetVector2DInputLatestByName(UTouchEngineCo
 bool UTouchBlueprintFunctionLibrary::GetEnumInputLatestByName(UTouchEngineComponentBase* Target, const FString VarName, uint8& Value, int64& FrameLastUpdated, const FString Prefix)
 {
 	return GetByteInputLatestByName(Target, VarName, Value, FrameLastUpdated, Prefix);
+}
+
+bool UTouchBlueprintFunctionLibrary::GetCHOPInputLatestByName(UTouchEngineComponentBase* Target, const FString VarName, FTouchEngineCHOP& Value, int64& FrameLastUpdated, const FString Prefix)
+{
+	Value = {};
+	FrameLastUpdated = -1;
+
+	const FTouchEngineDynamicVariableStruct* DynVar = TryGetDynamicVariable(Target, VarName, Prefix);
+	if (DynVar)
+	{
+		if (DynVar->VarType == EVarType::CHOP)
+		{
+			FrameLastUpdated = DynVar->FrameLastUpdated;
+			if (FrameLastUpdated > 0 && DynVar->Value)
+			{
+				// The stored channel names are the ones the input was given. GetValueAsCHOP(EngineInfo) would replace them with TouchEngine's
+				// names for the variable, which is what outputs need, not inputs.
+				Value = DynVar->GetValueAsCHOP();
+				return Value.IsValid();
+			}
+		}
+		else
+		{
+			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
+				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetCHOPInputLatestByName), TEXT("Input is not a CHOP property."));
+		}
+	}
+	return false;
+}
+
+bool UTouchBlueprintFunctionLibrary::GetCHOPChannelInputLatestByName(UTouchEngineComponentBase* Target, const FString VarName, FTouchEngineCHOPChannel& Value, int64& FrameLastUpdated, const FString Prefix)
+{
+	Value = {};
+
+	FTouchEngineCHOP Chop;
+	if (GetCHOPInputLatestByName(Target, VarName, Chop, FrameLastUpdated, Prefix) && Chop.Channels.Num() > 0)
+	{
+		Value = Chop.Channels[0];
+		return true;
+	}
+	return false;
 }
 
 
