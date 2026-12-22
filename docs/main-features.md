@@ -9,13 +9,13 @@ The Details panel is where you set up the TouchEngine Component.
 | Setting | Default | What it does |
 |---|---|---|
 | Tox Asset | | The Tox Asset to load, which points to a `.tox` file. See [Getting Started](getting-started.md#2-save-your-component-as-a-tox-and-import-it). |
-| Reload Tox | | Button. Reloads the `.tox`, for example after you saved a new version from TouchDesigner or changed its parameters, inputs or outputs. |
+| Reload Tox | | Button. Reloads the `.tox`, for example after you saved a new version from TouchDesigner or changed its parameters, inputs or outputs. To reload it for every component that uses it, right-click its Tox Asset in the Content Browser and choose **Reimport**. |
 | Allow Running in Editor | Off | Loads the `.tox` in the editor, without pressing Play. In Blueprints, use the component's own **Begin Play** and **End Play** events in this case. See [How to use the plugin in editor mode](how-tos/work-in-editor.md). |
 | Load On Begin Play | On | In Play In Editor and in packaged builds, starts TouchEngine and loads the `.tox` when play begins. Turn it off to load it yourself with **Start TouchEngine** or **Load Tox**. |
-| Cook Mode | Independent | How TouchEngine's time follows Unreal's, and whether Unreal waits for each cook. See [Sync Modes](sync-modes.md). |
-| TE Frame Rate | 60 | The frame rate at which the TouchEngine process runs. |
+| Cook Mode | Independent | How TouchEngine's time follows Unreal's, and whether Unreal waits for each cook. A change applies the next time the `.tox` loads. See [Sync Modes](sync-modes.md). |
+| TE Frame Rate | 60 | The frame rate at which the TouchEngine process runs. A change applies the next time the `.tox` loads. |
 | Input Buffer Limit | 10 | In Independent and Delayed Synchronized modes, how many cooks can wait while another one is being processed. See [Sync Modes](sync-modes.md#input-buffer-limit). |
-| Component Settings | | The parameters, inputs and outputs of the loaded `.tox`, created when it loads. Parameters are read and written with **Get / Set TouchEngine Parameter**. Inputs are written with **Set TouchEngine Input**, and outputs are read with **Get TouchEngine Output**. |
+| Component Settings | | The parameters, inputs and outputs of the loaded `.tox`, created when it loads. Parameters are read and written with **Get / Set TouchEngine Parameter**. Inputs are written with **Set TouchEngine Input**, and outputs are read with **Get TouchEngine Output**. Changes made here can be undone with **Ctrl+Z**. |
 
 **Advanced settings** (expand the section to see them):
 
@@ -84,13 +84,13 @@ To add an event to a Blueprint, select the TouchEngine Component in the **Compon
 
 - **Start TouchEngine**: starts TouchEngine and loads the `.tox`. **On Tox Loaded** or **On Tox Failed Load** is called when it's done.
 - **Stop TouchEngine**: stops and deletes the TouchEngine instance.
-- **Load Tox**: loads or reloads the current `.tox`. Check **Force Reload Tox** to reload it even if it is already loaded.
+- **Load Tox**: loads or reloads the current `.tox`. Check **Force Reload Tox** to reload it even if it is already loaded. If a load is already running, the new one starts when it ends. If you request several loads meanwhile, only the last one runs.
 - **Can Start**: whether **Start TouchEngine** can be called now, that is, TouchEngine isn't already running or loading. Useful to enable or disable a start button.
 - **Is Running**: whether TouchEngine is running and ready to cook frames.
 
 ### Reading and writing values
 
-- **Set TouchEngine Parameter**: sends a value to a parameter. Changes made in the Details panel are also sent to TouchEngine.
+- **Set TouchEngine Parameter**: sends a value to a parameter. Changes made in the Details panel are also sent to TouchEngine. A parameter with several values, such as a 3-value float or a color, must be set with an array, a vector or a color: a single value is refused and reported in the Message Log.
 - **Get TouchEngine Parameter**: returns the current value of a parameter.
 - **Set TouchEngine Input**: sends a value to an input. It must be a valid value for the input's type: CHOP, DAT or TOP. For TOPs, the texture is copied when the node runs.
 - **Get TouchEngine Input**: returns the value currently set for an input.
