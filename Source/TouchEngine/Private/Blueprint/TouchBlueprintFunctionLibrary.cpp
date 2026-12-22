@@ -431,6 +431,13 @@ bool UTouchBlueprintFunctionLibrary::SetFloatByName(UTouchEngineComponentBase* T
 	FTouchEngineDynamicVariableStruct* DynVar = TryGetDynamicVariable(Target, VarName, Prefix);
 	if (DynVar)
 	{
+		if ((DynVar->VarType == EVarType::Float || DynVar->VarType == EVarType::Double) && DynVar->bIsArray)
+		{
+			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
+				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetFloatByName),
+				FString::Printf(TEXT("Input holds %d values. Set it with an array or a vector instead."), DynVar->Count));
+			return false;
+		}
 		if (DynVar->VarType == EVarType::Float)
 		{
 			DynVar->SetValue(Value);
@@ -480,6 +487,13 @@ bool UTouchBlueprintFunctionLibrary::SetIntByName(UTouchEngineComponentBase* Tar
 	FTouchEngineDynamicVariableStruct* DynVar = TryGetDynamicVariable(Target, VarName, Prefix);
 	if (DynVar)
 	{
+		if (DynVar->VarType == EVarType::Int && DynVar->bIsArray)
+		{
+			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
+				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetIntByName),
+				FString::Printf(TEXT("Input holds %d integers. Set it with an integer array instead."), DynVar->Count));
+			return false;
+		}
 		if (DynVar->VarType == EVarType::Int)
 		{
 			DynVar->SetValue(Value);
@@ -494,19 +508,8 @@ bool UTouchBlueprintFunctionLibrary::SetIntByName(UTouchEngineComponentBase* Tar
 
 bool UTouchBlueprintFunctionLibrary::SetInt64ByName(UTouchEngineComponentBase* Target, const FString VarName, const int64 Value, const FString Prefix)
 {
-	FTouchEngineDynamicVariableStruct* DynVar = TryGetDynamicVariable(Target, VarName, Prefix);
-	if (DynVar)
-	{
-		if (DynVar->VarType == EVarType::Int)
-		{
-			DynVar->SetValue(static_cast<int>(Value)); //todo: possible overflow issue?
-			DynVar->SetFrameLastUpdatedFromNextCookFrame(Target->EngineInfo);
-			return true;
-		}
-		LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetInt64ByName), TEXT("Input is not an integer property."));
-	}
-	return false;
+	// TouchEngine integers are 32-bit
+	return SetIntByName(Target, VarName, static_cast<int32>(Value), Prefix);
 }
 
 bool UTouchBlueprintFunctionLibrary::SetIntArrayByName(UTouchEngineComponentBase* Target, const FString VarName, const TArray<int> Value, const FString Prefix)
@@ -584,7 +587,15 @@ bool UTouchBlueprintFunctionLibrary::SetStringByName(UTouchEngineComponentBase* 
 	{
 		if (DynVar->VarType == EVarType::String)
 		{
-			DynVar->SetValue(Value);
+			if (DynVar->bIsArray)
+			{
+				// A DAT input: the string becomes a table with a single cell
+				DynVar->SetValueAsDAT({Value}, 1, 1);
+			}
+			else
+			{
+				DynVar->SetValue(Value);
+			}
 			DynVar->SetFrameLastUpdatedFromNextCookFrame(Target->EngineInfo);
 			return true;
 		}
@@ -599,14 +610,15 @@ bool UTouchBlueprintFunctionLibrary::SetStringArrayByName(UTouchEngineComponentB
 	FTouchEngineDynamicVariableStruct* DynVar = TryGetDynamicVariable(Target, VarName, Prefix);
 	if (DynVar)
 	{
-		if (DynVar->VarType == EVarType::String || DynVar->VarType == EVarType::CHOP) //todo: double check if CHOP is acceptable
+		// A string array can only go to a DAT input, where each string becomes a row of a single column
+		if (DynVar->VarType == EVarType::String && DynVar->bIsArray)
 		{
 			DynVar->SetValueAsDAT(Value, Value.Num(), 1);
 			DynVar->SetFrameLastUpdatedFromNextCookFrame(Target->EngineInfo);
 			return true;
 		}
 		LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetStringArrayByName), TEXT("Input is not a string array property."));
+			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetStringArrayByName), TEXT("Input is not a DAT (string array) property."));
 	}
 	return false;
 }
@@ -1196,7 +1208,7 @@ bool UTouchBlueprintFunctionLibrary::GetStringInputLatestByName(UTouchEngineComp
 	const FTouchEngineDynamicVariableStruct* DynVar = TryGetDynamicVariable(Target, VarName, Prefix);
 	if (DynVar)
 	{
-		if (DynVar->VarType == EVarType::String)
+		if (DynVar->VarType == EVarType::String && !DynVar->bIsArray)
 		{
 			FrameLastUpdated = DynVar->FrameLastUpdated;
 			if (FrameLastUpdated > 0 && DynVar->Value)
@@ -1208,7 +1220,8 @@ bool UTouchBlueprintFunctionLibrary::GetStringInputLatestByName(UTouchEngineComp
 		else
 		{
 			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetStringInputLatestByName), TEXT("Input is not a string property."));
+				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetStringInputLatestByName),
+				DynVar->VarType == EVarType::String ? TEXT("Input is a DAT. Get it as a string array instead.") : TEXT("Input is not a string property."));
 		}
 	}
 	return false;
@@ -1222,11 +1235,12 @@ bool UTouchBlueprintFunctionLibrary::GetStringArrayInputLatestByName(UTouchEngin
 	const FTouchEngineDynamicVariableStruct* DynVar = TryGetDynamicVariable(Target, VarName, Prefix);
 	if (DynVar)
 	{
-		if (DynVar->VarType == EVarType::String || DynVar->VarType == EVarType::CHOP)
+		if (DynVar->VarType == EVarType::String && DynVar->bIsArray)
 		{
 			FrameLastUpdated = DynVar->FrameLastUpdated;
 			if (FrameLastUpdated > 0 && DynVar->Value)
 			{
+				// Every cell, in row order
 				Value = DynVar->GetValueAsStringArray();
 				return true;
 			}
@@ -1234,7 +1248,7 @@ bool UTouchBlueprintFunctionLibrary::GetStringArrayInputLatestByName(UTouchEngin
 		else
 		{
 			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetStringArrayInputLatestByName), TEXT("Input is not a string array property."));
+				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetStringArrayInputLatestByName), TEXT("Input is not a DAT (string array) property."));
 		}
 	}
 	return false;

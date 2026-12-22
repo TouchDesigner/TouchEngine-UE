@@ -29,8 +29,52 @@
 // ------------------------- FTouchEngineDynamicVariableContainer
 // ---------------------------------------------------------------------------------------------------------------------
 
+namespace UE::TouchEngine::Private
+{
+	/** True if a saved value can be kept for the variable the tox file now declares under the same name */
+	static bool CanKeepValue(const FTouchEngineDynamicVariableStruct& Existing, const FTouchEngineDynamicVariableStruct& Loaded)
+	{
+		if (Existing.VarName != Loaded.VarName || Existing.VarType != Loaded.VarType || Existing.bIsArray != Loaded.bIsArray)
+		{
+			return false;
+		}
+
+		// Number arrays have a fixed size in TouchDesigner (a float3 parameter that became a float4 needs 4 values), while the
+		// rows of a DAT or the channels of a CHOP follow the data
+		const bool bIsFixedSizeArray = Loaded.bIsArray && (Loaded.VarType == EVarType::Int || Loaded.VarType == EVarType::Double || Loaded.VarType == EVarType::Float);
+		if (!bIsFixedSizeArray || Existing.Count == Loaded.Count)
+		{
+			return true;
+		}
+		// Older versions stored an RGB color as 4 values once it was edited with the color picker. The first 3 are the color: see KeepValue in ToxParametersLoaded
+		return Loaded.VarType == EVarType::Double && Loaded.VarIntent == EVarIntent::Color && Loaded.Count == 3 && Existing.Count == 4;
+	}
+
+}
+
 void FTouchEngineDynamicVariableContainer::ToxParametersLoaded(const TArray<FTouchEngineDynamicVariableStruct>& VariablesIn, const TArray<FTouchEngineDynamicVariableStruct>& VariablesOut)
 {
+	using namespace UE::TouchEngine::Private;
+
+	// Keeps the value of Existing in Loaded, the variable the tox file now declares. CanKeepValue must be true.
+	// A lambda rather than a function in UE::TouchEngine::Private: it reads private members, which this friend struct can access.
+	auto KeepValue = [](FTouchEngineDynamicVariableStruct& Loaded, const FTouchEngineDynamicVariableStruct& Existing)
+	{
+		// SetValue below will override the newer dropdown data, so we save it first. There should be a better way to handle this
+		TArray<FTouchEngineDynamicVariableStruct::FDropDownEntry> NewDropDownData = Loaded.DropDownData;
+		const int32 LoadedCount = Loaded.Count;
+		Loaded.SetValue(&Existing);
+		Loaded.DropDownData = MoveTemp(NewDropDownData);
+
+		if (Loaded.VarType == EVarType::Double && Loaded.bIsArray && Loaded.Count > LoadedCount)
+		{
+			// A legacy RGBA value for an RGB parameter: drop the alpha
+			TArray<double> Values = Loaded.GetValueAsDoubleTArray();
+			Values.SetNum(LoadedCount);
+			Loaded.SetValue(Values);
+		}
+	};
+
 	// if we have no data loaded
 	if ((DynVars_Input.Num() == 0 && DynVars_Output.Num() == 0))
 	{
@@ -48,12 +92,9 @@ void FTouchEngineDynamicVariableContainer::ToxParametersLoaded(const TArray<FTou
 	{
 		for (int j = 0; j < InVarsCopy.Num(); j++)
 		{
-			if (DynVars_Input[i].VarName == InVarsCopy[j].VarName && DynVars_Input[i].VarType == InVarsCopy[j].VarType && DynVars_Input[i].bIsArray == InVarsCopy[j].bIsArray)
+			if (CanKeepValue(DynVars_Input[i], InVarsCopy[j]))
 			{
-				// SetValue below will override the newer dropdown data, so we save it first. There should be a better way to handle this
-				TArray<FTouchEngineDynamicVariableStruct::FDropDownEntry> OldDropDownData = InVarsCopy[j].DropDownData;
-				InVarsCopy[j].SetValue(&DynVars_Input[i]);
-				InVarsCopy[j].DropDownData = MoveTemp(OldDropDownData);
+				KeepValue(InVarsCopy[j], DynVars_Input[i]);
 				break;
 			}
 		}
@@ -62,12 +103,10 @@ void FTouchEngineDynamicVariableContainer::ToxParametersLoaded(const TArray<FTou
 	{
 		for (int j = 0; j < OutVarsCopy.Num(); j++)
 		{
-			if (DynVars_Output[i].VarName == OutVarsCopy[j].VarName && DynVars_Output[i].VarType == OutVarsCopy[j].VarType && DynVars_Output[i].bIsArray == OutVarsCopy[j].bIsArray)
+			if (CanKeepValue(DynVars_Output[i], OutVarsCopy[j]))
 			{
-				// output variables are not supposed to have Dropdown, but to be sure
-				TArray<FTouchEngineDynamicVariableStruct::FDropDownEntry> OldDropDownData = OutVarsCopy[j].DropDownData;
-				OutVarsCopy[j].SetValue(&DynVars_Output[i]);
-				OutVarsCopy[j].DropDownData = MoveTemp(OldDropDownData);
+				KeepValue(OutVarsCopy[j], DynVars_Output[i]);
+				break;
 			}
 		}
 	}
@@ -76,24 +115,66 @@ void FTouchEngineDynamicVariableContainer::ToxParametersLoaded(const TArray<FTou
 	DynVars_Output = MoveTemp(OutVarsCopy);
 }
 
-void FTouchEngineDynamicVariableContainer::EnsureMetadataIsSet(const TArray<FTouchEngineDynamicVariableStruct>& VariablesIn)
+void FTouchEngineDynamicVariableContainer::EnsureMetadataIsSet(const TArray<FTouchEngineDynamicVariableStruct>& VariablesIn, const TArray<FTouchEngineDynamicVariableStruct>& VariablesOut)
 {
-	for(FTouchEngineDynamicVariableStruct& DynVar : DynVars_Input)
+	// The saved format does not keep this metadata (only undo and redo do), so it is restored from the tox file.
+	// This updates the variables in place: it can run while the details panel is built from them.
+	auto RestoreMetadata = [](TArray<FTouchEngineDynamicVariableStruct>& DynVars, const TArray<FTouchEngineDynamicVariableStruct>& LoadedVars)
 	{
-		for (int j = 0; j < VariablesIn.Num(); j++)
+		for (FTouchEngineDynamicVariableStruct& DynVar : DynVars)
 		{
-			if (DynVar.VarName == VariablesIn[j].VarName && DynVar.VarType == VariablesIn[j].VarType && DynVar.bIsArray == VariablesIn[j].bIsArray)
+			for (const FTouchEngineDynamicVariableStruct& Loaded : LoadedVars)
 			{
-				DynVar.ClampMin = VariablesIn[j].ClampMin;
-				DynVar.ClampMax = VariablesIn[j].ClampMax;
-				DynVar.UIMin = VariablesIn[j].UIMin;
-				DynVar.UIMax = VariablesIn[j].UIMax;
-				DynVar.DefaultValue = VariablesIn[j].DefaultValue;
-				DynVar.DropDownData = VariablesIn[j].DropDownData;
-				break;
+				if (DynVar.VarName == Loaded.VarName && DynVar.VarType == Loaded.VarType && DynVar.bIsArray == Loaded.bIsArray)
+				{
+					DynVar.VarScope = Loaded.VarScope;
+					DynVar.ParentIdentifier = Loaded.ParentIdentifier;
+					DynVar.ClampMin = Loaded.ClampMin;
+					DynVar.ClampMax = Loaded.ClampMax;
+					DynVar.UIMin = Loaded.UIMin;
+					DynVar.UIMax = Loaded.UIMax;
+					DynVar.DefaultValue = Loaded.DefaultValue;
+					DynVar.DropDownData = Loaded.DropDownData;
+					break;
+				}
 			}
 		}
+	};
+
+	RestoreMetadata(DynVars_Input, VariablesIn);
+	RestoreMetadata(DynVars_Output, VariablesOut);
+}
+
+bool FTouchEngineDynamicVariableContainer::Identical(const FTouchEngineDynamicVariableContainer* Other, uint32 PortFlags) const
+{
+	if (!Other)
+	{
+		return false;
 	}
+	if (Other == this)
+	{
+		return true;
+	}
+
+	// Only the inputs are compared, matched by identifier. Outputs are written by TouchEngine on every cook, so comparing them would
+	// make every running component differ from its Blueprint default, and Reset or Apply Instance Changes would always copy everything.
+	if (DynVars_Input.Num() != Other->DynVars_Input.Num())
+	{
+		return false;
+	}
+
+	for (const FTouchEngineDynamicVariableStruct& Input : DynVars_Input)
+	{
+		const FTouchEngineDynamicVariableStruct* OtherInput = Other->DynVars_Input.FindByPredicate([&Input](const FTouchEngineDynamicVariableStruct& Candidate)
+		{
+			return Candidate.VarIdentifier == Input.VarIdentifier;
+		});
+		if (!OtherInput || !Input.Identical(OtherInput, PortFlags))
+		{
+			return false;
+		}
+	}
+	return true;
 }
 
 void FTouchEngineDynamicVariableContainer::Reset()
@@ -227,6 +308,14 @@ FTouchEngineDynamicVariableStruct::~FTouchEngineDynamicVariableStruct()
 
 void FTouchEngineDynamicVariableStruct::Copy(const FTouchEngineDynamicVariableStruct* Other)
 {
+	if (!Other || Other == this)
+	{
+		return;
+	}
+
+	// Free the current value before the fields that describe it change
+	Clear();
+
 	VarLabel = Other->VarLabel;
 	VarName = Other->VarName;
 	VarIdentifier = Other->VarIdentifier;
@@ -237,18 +326,22 @@ void FTouchEngineDynamicVariableStruct::Copy(const FTouchEngineDynamicVariableSt
 	Count = Other->Count;
 	Size = Other->Size;
 	bIsArray = Other->bIsArray;
-	
+	bNeedBoolReset = Other->bNeedBoolReset;
+
 	ClampMin = Other->ClampMin;
 	ClampMax = Other->ClampMax;
 	UIMin = Other->UIMin;
 	UIMax = Other->UIMax;
 	DefaultValue = Other->DefaultValue;
 
-	WeakTouchResourceProvider = nullptr; // ensure we are not copying the texture by setting this to null, as we are going to use the same pointer
-	SetValue(Other);
+	CopyValueFrom(*Other);
+	ChannelNames = Other->ChannelNames;
 	ExportedTexture = Other->ExportedTexture; // As our ExportedTexture are never re-written into until they are unused, it should be safe to just have the same pointer
 	WeakTouchResourceProvider = Other->WeakTouchResourceProvider;
-	
+#if WITH_EDITORONLY_DATA
+	CopyEditorProperties(*Other);
+#endif
+
 	FrameLastUpdated = Other->FrameLastUpdated;
 	DropDownData = Other->DropDownData;
 }
@@ -259,92 +352,55 @@ void FTouchEngineDynamicVariableStruct::Clear()
 
 	// We are not clearing the ClampMin, the ClampMax and the DefaultValue as this is called from SetValue which would reset them.
 	// It should be fine as a DynamicVar is not supposed to change type
-	
-	if (Value == nullptr)
+
+	if (ValueStorage == EValueStorage::None)
 	{
+		Value = nullptr;
 		return;
 	}
 
-	switch (VarType)
+	// Free by how the value was allocated, not by VarType, bIsArray or Count, which can have changed since
+	switch (ValueStorage)
 	{
-	case EVarType::Bool:
+	case EValueStorage::Bool:
+		delete[] static_cast<bool*>(Value);
+		break;
+	case EValueStorage::Int:
+		delete[] static_cast<int32*>(Value);
+		break;
+	case EValueStorage::Double:
+		delete[] static_cast<double*>(Value);
+		break;
+	case EValueStorage::Float:
+		delete[] static_cast<float*>(Value);
+		break;
+	case EValueStorage::String:
+		delete[] static_cast<char*>(Value);
+		break;
+	case EValueStorage::StringArray:
 		{
-			if (bIsArray)
+			char** Cells = static_cast<char**>(Value);
+			for (int32 i = 0; i < ValueNum; ++i)
 			{
-				delete[] static_cast<bool*>(Value);
+				delete[] Cells[i];
 			}
-			else
-			{
-				delete static_cast<bool*>(Value);
-			}
+			delete[] Cells;
 			break;
 		}
-	case EVarType::Int:
+	case EValueStorage::FloatChannels:
 		{
-			if (Count <= 1 && !bIsArray)
+			float** Channels = static_cast<float**>(Value);
+			for (int32 i = 0; i < ValueNum; ++i)
 			{
-				delete static_cast<int*>(Value);
+				delete[] Channels[i];
 			}
-			else
-			{
-				delete[] static_cast<int*>(Value);
-			}
+			delete[] Channels;
 			break;
 		}
-	case EVarType::Double:
+	case EValueStorage::Texture:
 		{
-			if (Count <= 1 && !bIsArray)
-			{
-				delete static_cast<double*>(Value);
-			}
-			else
-			{
-				delete[] static_cast<double*>(Value);
-			}
-			break;
-		}
-	case EVarType::Float:
-		{
-			if (bIsArray)
-			{
-				delete[] static_cast<float*>(Value);
-			}
-			else
-			{
-				delete static_cast<float*>(Value);
-			}
-			break;
-		}
-	case EVarType::CHOP:
-		{
-			for (int i = 0; i < Count; i++)
-			{
-				delete[] static_cast<float**>(Value)[i];
-			}
-
-			delete[] static_cast<float**>(Value);
-			break;
-		}
-	case EVarType::String:
-		{
-			if (!bIsArray)
-			{
-				delete[] static_cast<char*>(Value);
-			}
-			else
-			{
-				for (int i = 0; i < Count; i++)
-				{
-					delete[] static_cast<char**>(Value)[i];
-				}
-
-				delete[] static_cast<char**>(Value);
-			}
-			break;
-		}
-	case EVarType::Texture:
-		{
-			Value = nullptr;
+			// The texture is not owned
+			TextureValue = nullptr;
 			ExportedTexture = nullptr;
 			break;
 		}
@@ -353,7 +409,149 @@ void FTouchEngineDynamicVariableStruct::Clear()
 	}
 
 	Value = nullptr;
+	ValueStorage = EValueStorage::None;
+	ValueNum = 0;
+	ValueSamplesPerChannel = 0;
 	ChannelNames.Reset();
+}
+
+char* FTouchEngineDynamicVariableStruct::DuplicateAsUTF8(const FString& InString)
+{
+	// TouchEngine expects UTF-8 for every string (see TEInstance.h), so non-ASCII characters are kept
+	const FTCHARToUTF8 Converted(*InString);
+	const int32 Length = Converted.Length();
+	char* Buffer = new char[Length + 1];
+	if (Length > 0)
+	{
+		FMemory::Memcpy(Buffer, reinterpret_cast<const char*>(Converted.Get()), Length);
+	}
+	Buffer[Length] = '\0';
+	return Buffer;
+}
+
+char* FTouchEngineDynamicVariableStruct::DuplicateCString(const char* InString)
+{
+	const int32 Length = InString ? FCStringAnsi::Strlen(InString) : 0;
+	char* Buffer = new char[Length + 1];
+	if (Length > 0)
+	{
+		FMemory::Memcpy(Buffer, InString, Length);
+	}
+	Buffer[Length] = '\0';
+	return Buffer;
+}
+
+void FTouchEngineDynamicVariableStruct::AllocateStringCells(const TArray<FString>& Cells)
+{
+	char** Buffers = AllocateValues<char*>(EValueStorage::StringArray, Cells.Num());
+	for (int32 i = 0; i < Cells.Num(); ++i)
+	{
+		Buffers[i] = DuplicateAsUTF8(Cells[i]);
+	}
+}
+
+void FTouchEngineDynamicVariableStruct::CopyValueFrom(const FTouchEngineDynamicVariableStruct& Other)
+{
+	Clear();
+	if (!Other.Value || Other.ValueNum <= 0)
+	{
+		return;
+	}
+
+	switch (Other.ValueStorage)
+	{
+	case EValueStorage::Bool:
+		FMemory::Memcpy(AllocateValues<bool>(EValueStorage::Bool, Other.ValueNum), Other.Value, sizeof(bool) * Other.ValueNum);
+		break;
+	case EValueStorage::Int:
+		FMemory::Memcpy(AllocateValues<int32>(EValueStorage::Int, Other.ValueNum), Other.Value, sizeof(int32) * Other.ValueNum);
+		break;
+	case EValueStorage::Double:
+		FMemory::Memcpy(AllocateValues<double>(EValueStorage::Double, Other.ValueNum), Other.Value, sizeof(double) * Other.ValueNum);
+		break;
+	case EValueStorage::Float:
+		FMemory::Memcpy(AllocateValues<float>(EValueStorage::Float, Other.ValueNum), Other.Value, sizeof(float) * Other.ValueNum);
+		break;
+	case EValueStorage::String:
+		{
+			Value = DuplicateCString(static_cast<const char*>(Other.Value));
+			ValueStorage = EValueStorage::String;
+			ValueNum = 1;
+			break;
+		}
+	case EValueStorage::StringArray:
+		{
+			char** Cells = AllocateValues<char*>(EValueStorage::StringArray, Other.ValueNum);
+			const char* const* OtherCells = static_cast<const char* const*>(Other.Value);
+			for (int32 i = 0; i < Other.ValueNum; ++i)
+			{
+				Cells[i] = DuplicateCString(OtherCells[i]);
+			}
+			break;
+		}
+	case EValueStorage::FloatChannels:
+		{
+			float** Channels = AllocateValues<float*>(EValueStorage::FloatChannels, Other.ValueNum);
+			const float* const* OtherChannels = static_cast<const float* const*>(Other.Value);
+			for (int32 i = 0; i < Other.ValueNum; ++i)
+			{
+				Channels[i] = new float[FMath::Max(Other.ValueSamplesPerChannel, 1)]();
+				FMemory::Memcpy(Channels[i], OtherChannels[i], sizeof(float) * Other.ValueSamplesPerChannel);
+			}
+			ValueSamplesPerChannel = Other.ValueSamplesPerChannel;
+			break;
+		}
+	case EValueStorage::Texture:
+		{
+			Value = Other.Value;
+			ValueStorage = EValueStorage::Texture;
+			ValueNum = 1;
+			TextureValue = Other.TextureValue;
+			break;
+		}
+	default:
+		break;
+	}
+}
+
+#if WITH_EDITORONLY_DATA
+void FTouchEngineDynamicVariableStruct::CopyEditorProperties(const FTouchEngineDynamicVariableStruct& Other)
+{
+	FloatBufferProperty = Other.FloatBufferProperty;
+	CHOPProperty = Other.CHOPProperty;
+	StringArrayProperty = Other.StringArrayProperty;
+	TextureProperty = Other.TextureProperty;
+
+	Vector2DProperty = Other.Vector2DProperty;
+	VectorProperty = Other.VectorProperty;
+	Vector4Property = Other.Vector4Property;
+	ColorProperty = Other.ColorProperty;
+
+	IntPointProperty = Other.IntPointProperty;
+	IntVectorProperty = Other.IntVectorProperty;
+	IntVector4Property = Other.IntVector4Property;
+}
+#endif
+
+void FTouchEngineDynamicVariableStruct::GetDATShape(int32& OutNumRows, int32& OutNumColumns) const
+{
+	const int32 NumCells = ValueStorage == EValueStorage::StringArray ? ValueNum : 0;
+	if (NumCells == 0)
+	{
+		OutNumRows = 0;
+		OutNumColumns = 0;
+	}
+	else if (Count > 0 && NumCells % Count == 0)
+	{
+		OutNumRows = Count;
+		OutNumColumns = NumCells / Count;
+	}
+	else
+	{
+		// A number of cells that does not match the number of rows is read as a single column
+		OutNumRows = NumCells;
+		OutNumColumns = 1;
+	}
 }
 
 
@@ -368,112 +566,110 @@ FString FTouchEngineDynamicVariableStruct::GetCleanVariableName() const
 
 bool FTouchEngineDynamicVariableStruct::GetValueAsBool() const
 {
-	return Value ? *static_cast<bool*>(Value) : false;
+	return ValueStorage == EValueStorage::Bool ? static_cast<const bool*>(Value)[0] : false;
 }
 
 int FTouchEngineDynamicVariableStruct::GetValueAsInt() const
 {
-	return Value ? *static_cast<int*>(Value) : 0;
+	return ValueStorage == EValueStorage::Int ? static_cast<const int32*>(Value)[0] : 0;
 }
 
 int FTouchEngineDynamicVariableStruct::GetValueAsIntIndexed(const int Index) const
 {
-	return Value ? GetValueAsIntTArray()[Index] : 0; //todo: handle out of bounds
+	const TArray<int> Values = GetValueAsIntTArray();
+	return Values.IsValidIndex(Index) ? Values[Index] : 0;
 }
 
 int* FTouchEngineDynamicVariableStruct::GetValueAsIntArray() const
 {
-	return Value ? static_cast<int*>(Value) : nullptr;
+	return ValueStorage == EValueStorage::Int ? static_cast<int*>(Value) : nullptr;
 }
 
 TArray<int> FTouchEngineDynamicVariableStruct::GetValueAsIntTArray() const
 {
-	if (VarType != EVarType::Int || !bIsArray || !Value || Count == 0)
+	if (VarType != EVarType::Int || !bIsArray || ValueStorage != EValueStorage::Int)
 	{
 		return TArray<int>();
 	}
 
-	TArray<int> returnArray(static_cast<int*>(Value), Count);
-	return returnArray;
+	// ValueNum, not Count: it is the number of values actually stored
+	return TArray<int>(static_cast<const int*>(Value), ValueNum);
 }
 
 double FTouchEngineDynamicVariableStruct::GetValueAsDouble() const
 {
-	return Value ? *static_cast<double*>(Value) : 0;
+	return ValueStorage == EValueStorage::Double ? static_cast<const double*>(Value)[0] : 0.0;
 }
 
 double FTouchEngineDynamicVariableStruct::GetValueAsDoubleIndexed(const int Index) const
 {
-	return Value ? GetValueAsDoubleTArray()[Index] : 0; //todo: handle out of bounds
+	const TArray<double> Values = GetValueAsDoubleTArray();
+	return Values.IsValidIndex(Index) ? Values[Index] : 0.0;
 }
 
 double* FTouchEngineDynamicVariableStruct::GetValueAsDoubleArray() const
 {
-	return Value ? static_cast<double*>(Value) : nullptr;
+	return ValueStorage == EValueStorage::Double ? static_cast<double*>(Value) : nullptr;
 }
 
 TArray<double> FTouchEngineDynamicVariableStruct::GetValueAsDoubleTArray() const
 {
-	if (VarType != EVarType::Double || !bIsArray || !Value || Count == 0)
+	if (VarType != EVarType::Double || !bIsArray || ValueStorage != EValueStorage::Double)
 	{
 		return TArray<double>();
 	}
 
-	const TArray<double> returnArray(static_cast<double*>(Value), Count);
-	return returnArray;
+	return TArray<double>(static_cast<const double*>(Value), ValueNum);
 }
 
 float FTouchEngineDynamicVariableStruct::GetValueAsFloat() const
 {
-	return Value ? *static_cast<float*>(Value) : 0;
+	return ValueStorage == EValueStorage::Float ? static_cast<const float*>(Value)[0] : 0.f;
 }
 
 double FTouchEngineDynamicVariableStruct::GetValueAsFloatIndexed(int Index) const
 {
-	return Value ? GetValueAsFloatTArray()[Index] : 0; //todo: handle out of bounds
+	const TArray<float> Values = GetValueAsFloatTArray();
+	return Values.IsValidIndex(Index) ? Values[Index] : 0.0;
 }
 
 float* FTouchEngineDynamicVariableStruct::GetValueAsFloatArray() const
 {
-	return Value ? static_cast<float*>(Value) : nullptr;
+	return ValueStorage == EValueStorage::Float ? static_cast<float*>(Value) : nullptr;
 }
 
 TArray<float> FTouchEngineDynamicVariableStruct::GetValueAsFloatTArray() const
 {
-	if (VarType != EVarType::Float || !bIsArray || !Value || Count == 0)
+	if (VarType != EVarType::Float || !bIsArray || ValueStorage != EValueStorage::Float)
 	{
 		return TArray<float>();
 	}
 
-	const TArray<float> returnArray(static_cast<float*>(Value), Count);
-	return returnArray;
+	return TArray<float>(static_cast<const float*>(Value), ValueNum);
 }
 
 FLinearColor FTouchEngineDynamicVariableStruct::GetValueAsLinearColor() const
 {
+	TArray<double> Values;
 	if (VarType == EVarType::Float && bIsArray)
 	{
-		const float* Values = GetValueAsFloatArray();
-		if (Values && Count == 3)
+		for (const float Component : GetValueAsFloatTArray())
 		{
-			return FLinearColor(Values[0], Values[1], Values[2]);
-		}
-		else if (Values && Count == 4)
-		{
-			return FLinearColor(Values[0], Values[1], Values[2], Values[3]);
+			Values.Add(Component);
 		}
 	}
 	else if (VarType == EVarType::Double && bIsArray)
 	{
-		const double* Values = GetValueAsDoubleArray();
-		if (Values && Count == 3)
-		{
-			return FLinearColor(Values[0], Values[1], Values[2]);
-		}
-		else if (Values && Count == 4)
-		{
-			return FLinearColor(Values[0], Values[1], Values[2], Values[3]);
-		}
+		Values = GetValueAsDoubleTArray();
+	}
+
+	if (Values.Num() == 3)
+	{
+		return FLinearColor(Values[0], Values[1], Values[2]);
+	}
+	if (Values.Num() == 4)
+	{
+		return FLinearColor(Values[0], Values[1], Values[2], Values[3]);
 	}
 	return FLinearColor();
 }
@@ -485,34 +681,35 @@ FString FTouchEngineDynamicVariableStruct::GetValueAsString() const
 		const int Index = GetValueAsInt();
 		return DropDownData.IsValidIndex(Index) ? DropDownData[Index].Value : FString();
 	}
-	if (VarType == EVarType::String)
+	if (VarType == EVarType::String && ValueStorage == EValueStorage::String)
 	{
-		return Value ? FString(UTF8_TO_TCHAR(static_cast<char*>(Value))) : FString();
+		return FString(UTF8_TO_TCHAR(static_cast<const char*>(Value)));
 	}
 	return FString();
 }
 
 TArray<FString> FTouchEngineDynamicVariableStruct::GetValueAsStringArray() const
 {
-	TArray<FString> TempValue = TArray<FString>();
-
-	if (!Value || Count == 0)
+	TArray<FString> Strings;
+	if (ValueStorage != EValueStorage::StringArray)
 	{
-		return TempValue;
+		return Strings;
 	}
 
-	char** Buffer = static_cast<char**>(Value);
-
-	for (int i = 0; i < Count; i++)
+	// All the cells, in row order
+	const char* const* Cells = static_cast<const char* const*>(Value);
+	Strings.Reserve(ValueNum);
+	for (int32 i = 0; i < ValueNum; ++i)
 	{
-		TempValue.Add(Buffer[i]);
+		Strings.Add(FString(UTF8_TO_TCHAR(Cells[i])));
 	}
-	return TempValue;
+	return Strings;
 }
 
 UTexture* FTouchEngineDynamicVariableStruct::GetValueAsTexture() const
 {
-	return static_cast<UTexture*>(Value);
+	// Read through TextureValue rather than the raw pointer: the garbage collector clears it if the texture is force-deleted
+	return ValueStorage == EValueStorage::Texture ? TextureValue.Get() : nullptr;
 }
 
 const TSharedPtr<UE::TouchEngine::FExportedTouchTexture>& FTouchEngineDynamicVariableStruct::GetExportedTexture() const
@@ -523,11 +720,11 @@ const TSharedPtr<UE::TouchEngine::FExportedTouchTexture>& FTouchEngineDynamicVar
 
 UDEPRECATED_TouchEngineCHOPMinimal* FTouchEngineDynamicVariableStruct::GetValueAsCHOP_DEPRECATED() const
 {
-	if (!Value)
+	if (ValueStorage != EValueStorage::FloatChannels)
 	{
 		return nullptr;
 	}
-	
+
 	UDEPRECATED_TouchEngineCHOPMinimal* RetVal = NewObject<UDEPRECATED_TouchEngineCHOPMinimal>();
 	const FTouchEngineCHOP Chop = GetValueAsCHOP();
 	RetVal->FillFromCHOP(Chop);
@@ -537,15 +734,12 @@ UDEPRECATED_TouchEngineCHOPMinimal* FTouchEngineDynamicVariableStruct::GetValueA
 
 FTouchEngineCHOP FTouchEngineDynamicVariableStruct::GetValueAsCHOP() const
 {
-	if (!Value)
+	if (ValueStorage != EValueStorage::FloatChannels)
 	{
 		return FTouchEngineCHOP();
 	}
 
-	float** TempBuffer = static_cast<float**>(Value);
-	const int ChannelLength = Count == 0 ? 0 : (Size / sizeof(float)) / Count;
-
-	return FTouchEngineCHOP::FromChannels(TempBuffer, Count, ChannelLength, ChannelNames);
+	return FTouchEngineCHOP::FromChannels(static_cast<float**>(Value), ValueNum, ValueSamplesPerChannel, ChannelNames);
 }
 
 FTouchEngineCHOP FTouchEngineDynamicVariableStruct::GetValueAsCHOP(const UTouchEngineInfo* EngineInfo) const
@@ -562,50 +756,26 @@ FTouchEngineCHOP FTouchEngineDynamicVariableStruct::GetValueAsCHOP(const UTouchE
 
 UTouchEngineDAT* FTouchEngineDynamicVariableStruct::GetValueAsDAT() const
 {
-	if (!Value)
+	if (ValueStorage != EValueStorage::StringArray)
 	{
 		return nullptr;
 	}
 
-	TArray<FString> stringArrayBuffer = TArray<FString>();
-
-	char** Buffer = static_cast<char**>(Value);
-
-	//todo: Count and Size have a different meaning in SetValue(const TArray<FString>& InValue) and in SetValueAsDAT(const TArray<FString>& InValue, const int NumRows, const int NumColumns)
-	for (int i = 0; i < Size; i++)
-	{
-		stringArrayBuffer.Add(UTF8_TO_TCHAR(Buffer[i]));
-	}
+	int32 NumRows, NumColumns;
+	GetDATShape(NumRows, NumColumns);
 
 	UTouchEngineDAT* RetVal = NewObject<UTouchEngineDAT>();
-	RetVal->CreateChannels(stringArrayBuffer, Count, stringArrayBuffer.Num() / Count);
+	RetVal->CreateChannels(GetValueAsStringArray(), NumRows, NumColumns);
 
 	return RetVal;
 }
 
 
-void FTouchEngineDynamicVariableStruct::SetValue(UObject* newValue, const size_t _size)
-{
-	//todo: when is this used? What should we clear and how to ensure this is cleared properly?
-	if (newValue == nullptr)
-	{
-		Clear();
-		Value = nullptr;
-		return;
-	}
-
-	Value = static_cast<void*>(newValue);
-	Size = _size;
-}
-
 void FTouchEngineDynamicVariableStruct::SetValue(const bool InValue)
 {
 	if (VarType == EVarType::Bool)
 	{
-		Clear();
-
-		Value = new bool;
-		*static_cast<bool*>(Value) = InValue;
+		AllocateValues<bool>(EValueStorage::Bool, 1)[0] = InValue;
 
 		if (InValue && VarIntent == EVarIntent::Pulse)
 		{
@@ -616,26 +786,27 @@ void FTouchEngineDynamicVariableStruct::SetValue(const bool InValue)
 
 void FTouchEngineDynamicVariableStruct::SetValue(const int32 InValue)
 {
-	if (VarType == EVarType::Int)
+	if (VarType != EVarType::Int)
 	{
-		Clear();
-
-		Value = new int;
-		*static_cast<int*>(Value) = InValue;
+		return;
 	}
+	if (bIsArray)
+	{
+		// Storing one value would leave the other Count - 1 values unset, and they would be read past the end of the allocation
+		UE_LOG(LogTouchEngineComponent, Warning, TEXT("The variable `%s` holds %d integers and cannot be set from a single integer. Set it from an array instead."), *VarLabel, Count);
+		return;
+	}
+
+	AllocateValues<int32>(EValueStorage::Int, 1)[0] = InValue;
 }
 
 void FTouchEngineDynamicVariableStruct::SetValue(const TArray<int>& InValue)
 {
 	if (VarType == EVarType::Int && bIsArray)
 	{
-		Clear();
-
-		Value = new int*[InValue.Num()];
-
-		for (int i = 0; i < InValue.Num(); i++)
+		if (int32* Values = AllocateValues<int32>(EValueStorage::Int, InValue.Num()))
 		{
-			static_cast<int*>(Value)[i] = InValue[i];
+			FMemory::Memcpy(Values, InValue.GetData(), sizeof(int32) * InValue.Num());
 		}
 
 		Count = InValue.Num();
@@ -677,31 +848,34 @@ void FTouchEngineDynamicVariableStruct::SetValue(const TArray<int>& InValue)
 
 void FTouchEngineDynamicVariableStruct::SetValue(const double InValue)
 {
-	if (VarType == EVarType::Double)
+	if (VarType != EVarType::Double)
 	{
-		Clear();
-
-		Value = new double;
-		*static_cast<double*>(Value) = InValue;
+		return;
 	}
+	if (bIsArray)
+	{
+		// Storing one value would leave the other Count - 1 values unset, and they would be read past the end of the allocation
+		UE_LOG(LogTouchEngineComponent, Warning, TEXT("The variable `%s` holds %d values and cannot be set from a single value. Set it from an array or a vector instead."), *VarLabel, Count);
+		return;
+	}
+
+	AllocateValues<double>(EValueStorage::Double, 1)[0] = InValue;
 }
 
 void FTouchEngineDynamicVariableStruct::SetValue(const TArray<double>& InValue)
 {
-	if (VarType == EVarType::Double && bIsArray)
+	if (VarType != EVarType::Double || !bIsArray)
 	{
-		Clear();
-
-		Value = new double*[InValue.Num()];
-
-		for (int i = 0; i < InValue.Num(); i++)
-		{
-			static_cast<double*>(Value)[i] = InValue[i];
-		}
-
-		Count = InValue.Num();
-		Size = sizeof(double) * Count;
+		return;
 	}
+
+	if (double* Values = AllocateValues<double>(EValueStorage::Double, InValue.Num()))
+	{
+		FMemory::Memcpy(Values, InValue.GetData(), sizeof(double) * InValue.Num());
+	}
+
+	Count = InValue.Num();
+	Size = sizeof(double) * Count;
 
 #if WITH_EDITORONLY_DATA
 
@@ -747,34 +921,26 @@ void FTouchEngineDynamicVariableStruct::SetValue(const TArray<double>& InValue)
 
 void FTouchEngineDynamicVariableStruct::SetValue(const float InValue)
 {
-	if (VarType == EVarType::Float)
+	if (VarType != EVarType::Float)
 	{
-		Clear();
-
-		Value = new float;
-		*static_cast<float*>(Value) = InValue;
+		return;
 	}
+	if (bIsArray)
+	{
+		UE_LOG(LogTouchEngineComponent, Warning, TEXT("The variable `%s` holds %d values and cannot be set from a single value. Set it from an array instead."), *VarLabel, Count);
+		return;
+	}
+
+	AllocateValues<float>(EValueStorage::Float, 1)[0] = InValue;
 }
 
 void FTouchEngineDynamicVariableStruct::SetValue(const TArray<float>& InValue)
 {
-	if (InValue.Num() == 0)
-	{
-		Clear();
-
-		Value = nullptr;
-		return;
-	}
-
 	if (VarType == EVarType::Float && bIsArray)
 	{
-		Clear();
-
-		Value = new float[InValue.Num()];
-
-		for (int i = 0; i < InValue.Num(); i++)
+		if (float* Values = AllocateValues<float>(EValueStorage::Float, InValue.Num()))
 		{
-			static_cast<float*>(Value)[i] = InValue[i];
+			FMemory::Memcpy(Values, InValue.GetData(), sizeof(float) * InValue.Num());
 		}
 
 #if WITH_EDITORONLY_DATA
@@ -783,10 +949,10 @@ void FTouchEngineDynamicVariableStruct::SetValue(const TArray<float>& InValue)
 
 		Count = InValue.Num();
 		Size = Count * sizeof(float);
-		bIsArray = true;
 	}
 	else if (VarType == EVarType::CHOP)
 	{
+		// Each value becomes a channel with a single sample
 		SetValueAsCHOP(InValue, InValue.Num(), 1);
 	}
 	else if (VarType == EVarType::Double && bIsArray)
@@ -864,17 +1030,16 @@ void FTouchEngineDynamicVariableStruct::SetValue(const TArray<float>& InValue)
 
 #endif
 
-		Clear();
-		Value = new double[InValue.Num()];
-
-		for (int i = 0; i < InValue.Num(); i++)
+		if (double* Values = AllocateValues<double>(EValueStorage::Double, InValue.Num()))
 		{
-			static_cast<double*>(Value)[i] = static_cast<double>(InValue[i]);
+			for (int32 i = 0; i < InValue.Num(); i++)
+			{
+				Values[i] = static_cast<double>(InValue[i]);
+			}
 		}
 
 		Count = InValue.Num();
 		Size = Count * sizeof(double);
-		bIsArray = true;
 	}
 }
 
@@ -893,37 +1058,33 @@ void FTouchEngineDynamicVariableStruct::SetValue(const FTouchEngineCHOP& InValue
 		FloatBufferProperty.Empty(); //todo: should this be in clear?
 	}
 #endif
-	
+
 	TArray<float> Data;
 	{
 		if (!InValue.GetCombinedValues(Data))
 		{
 			UE_LOG(LogTouchEngineComponent, Error, TEXT("The CHOP Data sent to the Input `%s` is invalid:\n%s"), *VarLabel, *InValue.ToString());
+			Count = 0;
+			Size = 0;
 			return;
 		}
 	}
-	
-	Count = InValue.Channels.Num();
-	const int32 ChannelLength = InValue.GetNumSamples(); //Count == 0 ? 0 : Data.Num() / Count;
-	Size = Count * ChannelLength * sizeof(float); // Data.Num() * sizeof(float);
+
+	const int32 NumChannels = InValue.Channels.Num();
+	const int32 ChannelLength = InValue.GetNumSamples();
+	float** Channels = AllocateValues<float*>(EValueStorage::FloatChannels, NumChannels);
+	for (int32 i = 0; i < NumChannels; i++)
+	{
+		Channels[i] = new float[FMath::Max(ChannelLength, 1)]();
+		FMemory::Memcpy(Channels[i], InValue.Channels[i].Values.GetData(), sizeof(float) * ChannelLength);
+	}
+	ValueSamplesPerChannel = ChannelLength;
+
+	Count = NumChannels;
+	Size = Count * ChannelLength * sizeof(float);
 	bIsArray = true;
 
-	Value = new float*[Count];
 	{
-		// int32 Index = 0;
-		for (int i = 0; i < Count; i++)
-		{
-			static_cast<float**>(Value)[i] = new float[InValue.Channels[i].Values.Num()];
-			for (int j = 0; j < ChannelLength; j++)
-			{
-				static_cast<float**>(Value)[i][j] = InValue.Channels[i].Values[j];
-				// ++Index;
-			}
-		}
-	}
-
-	{
-		// ChannelNames = InValue.GetChannelNames();
 		TSet<FString> UniqueNames;
 		int32 NbNonEmptyChannelNames = 0;
 		{
@@ -970,28 +1131,25 @@ void FTouchEngineDynamicVariableStruct::SetValueAsCHOP(const TArray<float>& InVa
 	}
 	CHOPProperty = FTouchEngineCHOP();
 #endif
-	
-	if (!InValue.Num() || InValue.Num() != NumChannels * NumSamples)
+
+	if (NumChannels <= 0 || NumSamples <= 0 || InValue.Num() != NumChannels * NumSamples)
 	{
-		// OnValueChanged.Broadcast(*this);
+		Count = 0;
+		Size = 0;
 		return;
 	}
+
+	float** Channels = AllocateValues<float*>(EValueStorage::FloatChannels, NumChannels);
+	for (int32 i = 0; i < NumChannels; i++)
+	{
+		Channels[i] = new float[NumSamples];
+		FMemory::Memcpy(Channels[i], InValue.GetData() + i * NumSamples, sizeof(float) * NumSamples);
+	}
+	ValueSamplesPerChannel = NumSamples;
 
 	Count = NumChannels;
 	Size = NumSamples * NumChannels * sizeof(float);
 	bIsArray = true;
-
-	Value = new float*[Count];
-
-	for (int i = 0; i < NumChannels; i++)
-	{
-		static_cast<float**>(Value)[i] = new float[NumSamples];
-
-		for (int j = 0; j < NumSamples; j++)
-		{
-			static_cast<float**>(Value)[i][j] = InValue[i * NumSamples + j];
-		}
-	}
 
 #if WITH_EDITORONLY_DATA
 	if (&FloatBufferProperty != &InValue)
@@ -1009,51 +1167,60 @@ void FTouchEngineDynamicVariableStruct::SetValueAsCHOP(const TArray<float>& InVa
 		return;
 	}
 
-	Clear();
-
 	const int32 NumChannels = InChannelNames.Num();
-	const int32 NumSamples = InValue.Num() / NumChannels;
-
-	if (!InValue.Num() || InValue.Num() != NumChannels * NumSamples)
+	if (NumChannels == 0 || InValue.Num() % NumChannels != 0)
 	{
+		Clear();
+		Count = 0;
+		Size = 0;
 		return;
 	}
-	SetValueAsCHOP(InValue, NumChannels, NumSamples);
+	SetValueAsCHOP(InValue, NumChannels, InValue.Num() / NumChannels);
 	ChannelNames = InChannelNames;
 }
 
 void FTouchEngineDynamicVariableStruct::SetValue(const UTouchEngineDAT* InValue)
 {
-	Clear();
-
 	if (!InValue || InValue->NumColumns < 1 || InValue->NumRows < 1)
 	{
+		SetValueAsDAT(TArray<FString>(), 0, 0);
 		return;
 	}
 
-	SetValue(InValue->ValuesAppended);
-
-	Count = InValue->NumRows;
-	Size = InValue->NumColumns * InValue->NumRows;
-
-	bIsArray = true;
+	SetValueAsDAT(InValue->ValuesAppended, InValue->NumRows, InValue->NumColumns);
 }
 
 void FTouchEngineDynamicVariableStruct::SetValueAsDAT(const TArray<FString>& InValue, const int NumRows, const int NumColumns)
 {
-	Clear();
-
-	if (!InValue.Num() || InValue.Num() != NumRows * NumColumns)
+	// A String array is a DAT: Count is the number of rows, Size the number of cells, and the cells are stored in row order
+	if (VarType != EVarType::String || !bIsArray)
 	{
 		return;
 	}
 
-	SetValue(InValue);
+	if (NumRows <= 0 || NumColumns <= 0 || InValue.Num() != NumRows * NumColumns)
+	{
+		if (!InValue.IsEmpty())
+		{
+			UE_LOG(LogTouchEngineComponent, Warning, TEXT("The DAT value for `%s` has %d cells, which does not match %d rows and %d columns. The value is cleared."),
+				*VarLabel, InValue.Num(), NumRows, NumColumns);
+		}
+		Clear();
+		Count = 0;
+		Size = 0;
+#if WITH_EDITORONLY_DATA
+		StringArrayProperty.Reset();
+#endif
+		return;
+	}
 
+	AllocateStringCells(InValue);
 	Count = NumRows;
-	Size = NumRows * NumColumns;
+	Size = InValue.Num();
 
-	bIsArray = true;
+#if WITH_EDITORONLY_DATA
+	StringArrayProperty = InValue;
+#endif
 }
 
 void FTouchEngineDynamicVariableStruct::SetValue(const FString& InValue)
@@ -1062,18 +1229,16 @@ void FTouchEngineDynamicVariableStruct::SetValue(const FString& InValue)
 	{
 		// Even if it is a dropdown, we do not force the value to be one of the dropdown value as per the description of TEInstanceLinkGetChoiceValues:
 		//  "This list should not be considered exhaustive and users should be allowed to enter their own values as well as those in this list."
-		
-		Clear();
-
-		const auto AnsiString = StringCast<ANSICHAR>(*InValue);
-		const char* Buffer = AnsiString.Get();
-
-		Value = new char[strlen(Buffer) + 1]; //todo: store the value as FString?
-
-		for (int i = 0; i < strlen(Buffer) + 1; i++)
+		if (bIsArray)
 		{
-			static_cast<char*>(Value)[i] = Buffer[i];
+			UE_LOG(LogTouchEngineComponent, Warning, TEXT("The variable `%s` is a DAT and cannot be set from a single string. Set it from a string array instead."), *VarLabel);
+			return;
 		}
+
+		Clear();
+		Value = DuplicateAsUTF8(InValue);
+		ValueStorage = EValueStorage::String;
+		ValueNum = 1;
 	}
 	else if (VarType == EVarType::Int && VarIntent == EVarIntent::DropDown)
 	{
@@ -1091,44 +1256,8 @@ void FTouchEngineDynamicVariableStruct::SetValue(const FString& InValue)
 
 void FTouchEngineDynamicVariableStruct::SetValue(const TArray<FString>& InValue)
 {
-	if (VarType != EVarType::String || !bIsArray)
-	{
-		return;
-	}
-
-	if (InValue.Num() == 0)
-	{
-		Clear();
-
-		Value = nullptr;
-		Count = 0;
-		Size = 0;
-		return;
-	}
-
-	Clear();
-
-	Value = new char*[InValue.Num()];
-	Size = 0;
-
-	Count = InValue.Num();
-
-	for (int i = 0; i < InValue.Num(); i++)
-	{
-		const auto AnsiString = StringCast<ANSICHAR>(*(InValue[i]));
-		const char* TempValue = AnsiString.Get();
-
-		static_cast<char**>(Value)[i] = new char[(InValue[i]).Len() + 1];
-		Size += InValue[i].Len() + 1;
-		for (int j = 0; j < InValue[i].Len() + 1; j++)
-		{
-			static_cast<char**>(Value)[i][j] = TempValue[j];
-		}
-	}
-
-#if WITH_EDITORONLY_DATA
-	StringArrayProperty = InValue;
-#endif
+	// A plain array of strings is stored as a DAT with a single column
+	SetValueAsDAT(InValue, InValue.Num(), 1);
 }
 
 void FTouchEngineDynamicVariableStruct::SetValue(UTexture* InValue)
@@ -1141,7 +1270,16 @@ void FTouchEngineDynamicVariableStruct::SetValue(UTexture* InValue)
 		TextureProperty = InValue;
 #endif
 
-		SetValue((UObject*)InValue, sizeof(UTexture));
+		if (!InValue)
+		{
+			return;
+		}
+
+		Value = InValue;
+		ValueStorage = EValueStorage::Texture;
+		ValueNum = 1;
+		TextureValue = InValue;
+		Size = sizeof(UTexture);
 		if (IsValid(InValue))
 		{
 			if (TSharedPtr<UE::TouchEngine::FTouchResourceProvider> ResourceProvider = WeakTouchResourceProvider.Pin())
@@ -1156,6 +1294,7 @@ void FTouchEngineDynamicVariableStruct::SetValue(UTexture* InValue)
 					[](FExportedTouchTextureContainer* Container)
 					{
 						Container->Texture->ReleasedByDynVars();
+						delete Container;
 					});
 				}
 			}
@@ -1165,89 +1304,37 @@ void FTouchEngineDynamicVariableStruct::SetValue(UTexture* InValue)
 
 void FTouchEngineDynamicVariableStruct::SetValue(const FTouchEngineDynamicVariableStruct* Other)
 {
-	if (!Other || Other->VarType != VarType || Other->bIsArray != bIsArray)
+	if (!Other || Other == this || Other->VarType != VarType || Other->bIsArray != bIsArray)
 	{
 		return;
 	}
-	
-	switch (Other->VarType)
-	{
-	case EVarType::Bool:
-		{
-			SetValue(Other->GetValueAsBool());
-			break;
-		}
-	case EVarType::Int:
-		{
-			if (!Other->bIsArray)
-			{
-				SetValue(Other->GetValueAsInt());
-			}
-			else
-			{
-				SetValue(Other->GetValueAsIntTArray());
-			}
 
-			break;
-		}
-	case EVarType::Double:
+	if (VarType == EVarType::Texture)
+	{
+		// Through SetValue, so the texture is exported with the resource provider of this variable
+		SetValue(Other->GetValueAsTexture());
+	}
+	else
+	{
+		CopyValueFrom(*Other);
+		if (bIsArray)
 		{
-			if (!Other->bIsArray)
-			{
-				SetValue(Other->GetValueAsDouble());
-			}
-			else
-			{
-				SetValue(Other->GetValueAsDoubleTArray());
-			}
-			break;
+			// For arrays, Count follows the value: the number of values, the rows of a DAT or the channels of a CHOP
+			Count = Other->Count;
+			Size = Other->Size;
 		}
-	case EVarType::Float:
+		if (VarType == EVarType::CHOP)
 		{
-			SetValue(Other->GetValueAsFloat());
-			break;
+			ChannelNames = Other->ChannelNames;
 		}
-	case EVarType::CHOP:
+		if (VarType == EVarType::Bool && VarIntent == EVarIntent::Pulse && GetValueAsBool())
 		{
-			SetValue(Other->GetValueAsCHOP());
-			break;
+			bNeedBoolReset = true; // As SetValue(bool) does
 		}
-	case EVarType::String:
-		{
-			if (!Other->bIsArray)
-			{
-				SetValue(Other->GetValueAsString());
-			}
-			else
-			{
-				SetValue(Other->GetValueAsDAT());
-			}
-			break;
-		}
-	case EVarType::Texture:
-		{
-			SetValue(Other->GetValueAsTexture());
-			break;
-		}
-	default:
-		break;
 	}
 
 #if WITH_EDITORONLY_DATA
-
-	FloatBufferProperty = Other->FloatBufferProperty;
-	CHOPProperty = Other->CHOPProperty;
-	StringArrayProperty = Other->StringArrayProperty;
-	TextureProperty = Other->TextureProperty;
-
-	Vector2DProperty = Other->Vector2DProperty;
-	VectorProperty = Other->VectorProperty;
-	Vector4Property = Other->Vector4Property;
-	ColorProperty = Other->ColorProperty;
-
-	IntPointProperty = Other->IntPointProperty;
-	IntVectorProperty = Other->IntVectorProperty;
-	IntVector4Property = Other->IntVector4Property;
+	CopyEditorProperties(*Other);
 #endif
 	DropDownData = Other->DropDownData;
 }
@@ -1266,7 +1353,7 @@ bool FTouchEngineDynamicVariableStruct::HasSameValue(const FTouchEngineDynamicVa
 	{
 		return false;
 	}
-	
+
 	switch (Other->VarType)
 	{
 	case EVarType::Bool:
@@ -1294,7 +1381,7 @@ bool FTouchEngineDynamicVariableStruct::HasSameValue(const FTouchEngineDynamicVa
 			}
 		}
 	case EVarType::Float:
-		return GetValueAsFloat() == Other->GetValueAsFloat();
+		return bIsArray ? GetValueAsFloatTArray() == Other->GetValueAsFloatTArray() : GetValueAsFloat() == Other->GetValueAsFloat();
 	case EVarType::CHOP:
 		return GetValueAsCHOP() == Other->GetValueAsCHOP();
 	case EVarType::String:
@@ -1305,16 +1392,20 @@ bool FTouchEngineDynamicVariableStruct::HasSameValue(const FTouchEngineDynamicVa
 			}
 			else
 			{
-				return GetValueAsDAT() == Other->GetValueAsDAT(); //todo: to check
+				// Compare the cells and the shape, not two newly created UTouchEngineDAT objects
+				return Count == Other->Count && GetValueAsStringArray() == Other->GetValueAsStringArray();
 			}
 		}
 	case EVarType::Texture:
 		return GetValueAsTexture() == Other->GetValueAsTexture();
+	case EVarType::Group:
+	case EVarType::Sequence:
+	case EVarType::NotSet:
+		return true; // No value: the parser adds groups and sequences to the inputs, and they must not make two containers differ
 	default:
 		return false;
 	}
 }
-
 
 bool FTouchEngineDynamicVariableStruct::CanResetToDefault() const
 {
@@ -1414,6 +1505,7 @@ bool FTouchEngineDynamicVariableStruct::CanResetToDefault(int Index) const
 				TArray<double> DefaultVal = DefaultValue.GetValue<TArray<double>>();
 				return CurrentVal.IsValidIndex(Index) && DefaultVal.IsValidIndex(Index) && CurrentVal[Index] != DefaultVal[Index];
 			}
+			break;
 		}
 	case EVarType::Float:
 		{
@@ -1514,7 +1606,7 @@ void FTouchEngineDynamicVariableStruct::ResetToDefault()
 
 void FTouchEngineDynamicVariableStruct::ResetToDefault(int Index)
 {
-	if (DefaultValue.IsEmpty() && !ensure(bIsArray))
+	if (DefaultValue.IsEmpty() || !ensure(bIsArray))
 	{
 		return;
 	}
@@ -1652,6 +1744,12 @@ void FTouchEngineDynamicVariableStruct::HandleDropDownBoxValueChanged(const TSha
 
 bool FTouchEngineDynamicVariableStruct::Serialize(FArchive& Ar)
 {
+	if (Ar.IsLoading())
+	{
+		// Free the current value while VarType and the other fields still describe it
+		Clear();
+	}
+
 	// write / read all normal variables
 	Ar << VarLabel;
 	Ar << VarName;
@@ -1685,8 +1783,13 @@ bool FTouchEngineDynamicVariableStruct::Serialize(FArchive& Ar)
 		}
 		
 		Ar << FrameLastUpdated;
+
+		// The details panel filters by scope and groups by parent, so undo and redo must keep them.
+		// The transaction buffer only lives in memory, so adding fields here does not change the saved format.
+		Ar << VarScope;
+		Ar << ParentIdentifier;
 	}
-	
+
 	// write editor variables just in case they need to be used //todo: do we need to?
 #if WITH_EDITORONLY_DATA
 
@@ -1767,16 +1870,19 @@ bool FTouchEngineDynamicVariableStruct::Serialize(FArchive& Ar)
 			}
 		case EVarType::Int:
 			{
-				if (Count <= 1)// todo: count? Should we use bIsArray instead? What would happen with an array of 0 or 1 value?
+				// The saved format writes one value when Count is 0 or 1, and Count values otherwise. Missing values are written as 0.
+				if (Count <= 1)
 				{
 					int TempInt = GetValueAsInt();
 					Ar << TempInt;
 				}
 				else
 				{
+					const int* Values = GetValueAsIntArray();
+					const int32 NumValues = Values ? ValueNum : 0;
 					for (int i = 0; i < Count; i++)
 					{
-						int TempIntIndex = Value ? static_cast<int*>(Value)[i] : 0;
+						int TempIntIndex = i < NumValues ? Values[i] : 0;
 						Ar << TempIntIndex;
 					}
 				}
@@ -1784,16 +1890,18 @@ bool FTouchEngineDynamicVariableStruct::Serialize(FArchive& Ar)
 			}
 		case EVarType::Double:
 			{
-				if (Count <= 1)// todo: count? Should we use bIsArray instead? What would happen with an array of 0 or 1 value?
+				if (Count <= 1)
 				{
 					double TempDouble = GetValueAsDouble();
 					Ar << TempDouble;
 				}
 				else
 				{
+					const double* Values = GetValueAsDoubleArray();
+					const int32 NumValues = Values ? ValueNum : 0;
 					for (int i = 0; i < Count; i++)
 					{
-						double TempDoubleIndex = Value ? static_cast<double*>(Value)[i] : 0.0;
+						double TempDoubleIndex = i < NumValues ? Values[i] : 0.0;
 						Ar << TempDoubleIndex;
 					}
 				}
@@ -1848,56 +1956,66 @@ bool FTouchEngineDynamicVariableStruct::Serialize(FArchive& Ar)
 		{
 		case EVarType::Bool:
 			{
-				bool TempBool;
+				bool TempBool = false;
 				Ar << TempBool;
 				SetValue(TempBool);
 				break;
 			}
 		case EVarType::Int:
 			{
-				if (Count <= 1) // todo: count? Should we use bIsArray instead? What would happen with an array of 0 or 1 value?
+				// Mirrors the save: one value when Count is 0 or 1, Count values otherwise
+				TArray<int> Values;
+				Values.SetNumZeroed(FMath::Max(Count, 1));
+				for (int& TempInt : Values)
 				{
-					int TempInt;
 					Ar << TempInt;
-					SetValue(TempInt);
+				}
+
+				if (!bIsArray)
+				{
+					SetValue(Values[0]);
 				}
 				else
 				{
-					Value = new int[Count];
-					Size = sizeof(int) * Count;
-
-					for (int i = 0; i < Count; i++)
-					{
-						Ar << static_cast<int*>(Value)[i];
-					}
+					// An empty array (Count 0) still has one placeholder value in the archive
+					Values.SetNum(FMath::Max(Count, 0));
+					SetValue(Values);
 				}
 				break;
 			}
 		case EVarType::Double:
 			{
-				if (Count <= 1) // todo: count? Should we use bIsArray instead? What would happen with an array of 0 or 1 value?
+				TArray<double> Values;
+				Values.SetNumZeroed(FMath::Max(Count, 1));
+				for (double& TempDouble : Values)
 				{
-					double TempDouble;
 					Ar << TempDouble;
-					SetValue(TempDouble);
+				}
+
+				if (!bIsArray)
+				{
+					SetValue(Values[0]);
 				}
 				else
 				{
-					Value = new double[Count];
-					Size = sizeof(double) * Count;
-
-					for (int i = 0; i < Count; i++)
-					{
-						Ar << static_cast<double*>(Value)[i];
-					}
+					Values.SetNum(FMath::Max(Count, 0));
+					SetValue(Values);
 				}
 				break;
 			}
 		case EVarType::Float:
 			{
-				float TempFloat;
+				float TempFloat = 0.f;
 				Ar << TempFloat;
-				SetValue(TempFloat);
+				if (!bIsArray)
+				{
+					SetValue(TempFloat);
+				}
+				else
+				{
+					// Legacy: the parser never creates Float variables, and only one value was ever saved for them
+					SetValue(TArray<float>{TempFloat});
+				}
 				break;
 			}
 		case EVarType::CHOP:
@@ -1914,7 +2032,7 @@ bool FTouchEngineDynamicVariableStruct::Serialize(FArchive& Ar)
 				}
 				else
 				{
-					UDEPRECATED_TouchEngineCHOPMinimal* TempUCHOP;
+					UDEPRECATED_TouchEngineCHOPMinimal* TempUCHOP = nullptr;
 					Ar << TempUCHOP;
 					if (TempUCHOP)
 					{
@@ -1952,13 +2070,31 @@ bool FTouchEngineDynamicVariableStruct::Serialize(FArchive& Ar)
 				{
 					TArray<FString> TempStringArray;
 					Ar << TempStringArray;
-					SetValueAsDAT(TempStringArray, Count, Count == 0 ? 0 : Size / Count);
+
+					// Count is the number of rows and Size the number of cells
+					const int32 NumCells = TempStringArray.Num();
+					if (Count > 0 && NumCells == Size && NumCells % Count == 0)
+					{
+						SetValueAsDAT(TempStringArray, Count, NumCells / Count);
+					}
+					else
+					{
+						// Saved by an older version. A string array set as a whole has Count = cells and Size in bytes (each string's length + 1):
+						// it is a single column. A table with several columns was saved with only its first Count cells: that data is
+						// incomplete, so it is cleared, as those versions did when loading it.
+						int32 NumBytes = 0;
+						for (const FString& Cell : TempStringArray)
+						{
+							NumBytes += Cell.Len() + 1;
+						}
+						SetValueAsDAT(Size == NumBytes ? TempStringArray : TArray<FString>(), NumCells, 1);
+					}
 				}
 				break;
 			}
 		case EVarType::Texture:
 			{
-				UTexture* TempTexture;
+				UTexture* TempTexture = nullptr;
 				Ar << TempTexture;
 				SetValue(TempTexture);
 				break;
@@ -2122,8 +2258,24 @@ const TCHAR* FTouchEngineDynamicVariableStruct::ImportValue(const TCHAR* Buffer,
 			}
 			else
 			{
-				TArray<FString> TempValue;
-				return ImportAndSetArrayValues<FStrProperty>(Buffer, TempValue, PortFlags, ErrorText);
+				// The text holds the cells only. When their number matches the current value, as when a component is duplicated, keep its
+				// shape; otherwise the cells are read as a single column
+				TArray<FString> Cells;
+				Buffer = ImportArrayValues<FStrProperty, FString>(Buffer, Cells, PortFlags, ErrorText);
+				if (Buffer)
+				{
+					int32 NumRows, NumColumns;
+					GetDATShape(NumRows, NumColumns);
+					if (NumColumns > 1 && Cells.Num() == NumRows * NumColumns)
+					{
+						SetValueAsDAT(Cells, NumRows, NumColumns);
+					}
+					else
+					{
+						SetValue(Cells);
+					}
+				}
+				return Buffer;
 			}
 		}
 	case EVarType::Texture:
@@ -2141,146 +2293,24 @@ const TCHAR* FTouchEngineDynamicVariableStruct::ImportValue(const TCHAR* Buffer,
 
 bool FTouchEngineDynamicVariableStruct::Identical(const FTouchEngineDynamicVariableStruct* Other, uint32 PortFlags) const
 {
-	if (Other->VarType == VarType && Other->bIsArray == bIsArray)
+	if (!Other)
 	{
-		switch (VarType)
-		{
-		case EVarType::Bool:
-			{
-				if (Other->GetValueAsBool() == GetValueAsBool())
-				{
-					return true;
-				}
-				break;
-			}
-		case EVarType::Int:
-			{
-				if (Count <= 1 && !bIsArray)
-				{
-					if (Other->GetValueAsInt() == GetValueAsInt())
-					{
-						return true;
-					}
-				}
-				else
-				{
-					if (Other->Count == Count)
-					{
-						const int* OtherValue = Other->GetValueAsIntArray();
-						const int* ThisValue = GetValueAsIntArray();
-
-						if (OtherValue != nullptr)
-						{
-							TArray<int> OtherTValue = TArray<int>(), ThisTValue = TArray<int>();
-
-							for (int i = 0; i < Count; i++)
-							{
-								OtherTValue.Add(OtherValue[i]);
-								ThisTValue.Add(ThisValue[i]);
-							}
-
-							if (OtherTValue == ThisTValue)
-							{
-								return true;
-							}
-						}
-					}
-				}
-				break;
-			}
-		case EVarType::Double:
-			{
-				if (Count <= 1 && !bIsArray)
-				{
-					if (Other->GetValueAsDouble() == GetValueAsDouble())
-					{
-						return true;
-					}
-				}
-				else
-				{
-					if (Other->Count == Count)
-					{
-						const double* OtherValue = Other->GetValueAsDoubleArray();
-						const double* ThisValue = GetValueAsDoubleArray();
-
-						if (OtherValue != nullptr)
-						{
-							TArray<double> OtherTValue = TArray<double>(), ThisTValue = TArray<double>();
-
-							for (int i = 0; i < Count; i++)
-							{
-								OtherTValue.Add(OtherValue[i]);
-								ThisTValue.Add(ThisValue[i]);
-							}
-
-							if (OtherTValue == ThisTValue)
-							{
-								return true;
-							}
-						}
-					}
-				}
-				break;
-			}
-		case EVarType::Float:
-			{
-				if (Other->GetValueAsFloat() == GetValueAsFloat())
-				{
-					return true;
-				}
-				break;
-			}
-		case EVarType::CHOP:
-			{
-				if (Other->GetValueAsCHOP() == GetValueAsCHOP())
-				{
-					return true;
-				}
-				break;
-			}
-		case EVarType::String:
-			{
-				if (!bIsArray)
-				{
-					if (Other->GetValueAsString() == GetValueAsString())
-					{
-						return true;
-					}
-				}
-				else
-				{
-					if (Other->GetValueAsStringArray() == GetValueAsStringArray())
-					{
-						return true;
-					}
-				}
-				break;
-			}
-		case EVarType::Texture:
-			{
-				if (Other->GetValueAsTexture() == GetValueAsTexture())
-				{
-					return true;
-				}
-				break;
-			}
-		default:
-			{
-				// unsupported type
-				return false;
-			}
-		}
+		return false;
+	}
+	if (Other == this)
+	{
+		return true;
 	}
 
-	return false;
+	// Compares the type, the shape and the value. Two empty arrays are identical, and float arrays are compared in full.
+	return HasSameValue(Other);
 }
 
 
 TFuture<bool> FTouchEngineDynamicVariableStruct::SendInput(UE::TouchEngine::FTouchVariableManager& VariableManager, const FTouchEngineInputFrameData& FrameData)
 {
 	DECLARE_SCOPE_CYCLE_COUNTER(TEXT("  I.Bb [GT] Cook Frame - Send Input"), STAT_TE_I_Bb, STATGROUP_TouchEngine);
-	
+
 	switch (VarType)
 	{
 	case EVarType::Bool:
@@ -2291,15 +2321,15 @@ TFuture<bool> FTouchEngineDynamicVariableStruct::SendInput(UE::TouchEngine::FTou
 		}
 	case EVarType::Int:
 		{
+			// For arrays, send the values actually stored. If there are fewer than TouchEngine expects, SetIntegerInput reports it.
 			TArray<int32_t> Op;
-			if (Count <= 1)
+			if (bIsArray)
 			{
-				Op.Add(GetValueAsInt());
+				Op = GetValueAsIntTArray();
 			}
 			else
 			{
-				const int* Buffer = GetValueAsIntArray();
-				Op.Append(Buffer, Count);
+				Op.Add(GetValueAsInt());
 			}
 			VariableManager.SetIntegerInput(VarIdentifier, Op);
 			break;
@@ -2307,10 +2337,9 @@ TFuture<bool> FTouchEngineDynamicVariableStruct::SendInput(UE::TouchEngine::FTou
 	case EVarType::Double:
 		{
 			TArray<double> Op;
-			if (Count > 1)
+			if (bIsArray)
 			{
-				const double* Buffer = GetValueAsDoubleArray();
-				Op.Append(Buffer, Count);
+				Op = GetValueAsDoubleTArray();
 			}
 			else
 			{
@@ -2337,23 +2366,27 @@ TFuture<bool> FTouchEngineDynamicVariableStruct::SendInput(UE::TouchEngine::FTou
 		{
 			if (!bIsArray)
 			{
-				const auto AnsiString = StringCast<ANSICHAR>(*GetValueAsString());
-				const char* TempValue = AnsiString.Get();
-				const char* Op{TempValue};
+				// The value is already stored as UTF-8, which is what TouchEngine expects
+				const char* Op = ValueStorage == EValueStorage::String ? static_cast<const char*>(Value) : "";
 				VariableManager.SetStringInput(VarIdentifier, Op);
 			}
 			else
 			{
+				int32 NumRows, NumColumns;
+				GetDATShape(NumRows, NumColumns);
+
 				FTouchDATFull Op;
 				Op.TableData = TouchObject<TETable>::make_take(TETableCreate());
+				TETableResize(Op.TableData, NumRows, NumColumns);
 
-				TArray<FString> channel = GetValueAsStringArray();
-
-				TETableResize(Op.TableData, channel.Num(), 1);
-
-				for (int i = 0; i < channel.Num(); i++)
+				// The cells are stored in row order, already in UTF-8
+				const char* const* Cells = static_cast<const char* const*>(Value);
+				for (int32 Row = 0; Row < NumRows; ++Row)
 				{
-					TETableSetStringValue(Op.TableData, i, 0, TCHAR_TO_UTF8(*channel[i]));
+					for (int32 Column = 0; Column < NumColumns; ++Column)
+					{
+						TETableSetStringValue(Op.TableData, Row, Column, Cells[Row * NumColumns + Column]);
+					}
 				}
 
 				VariableManager.SetTableInput(VarIdentifier, Op);
@@ -2388,7 +2421,7 @@ void FTouchEngineDynamicVariableStruct::GetOutput(const UTouchEngineInfo* Engine
 	}
 
 	FrameLastUpdated = EngineInfo->GetFrameLastUpdatedForParameter(VarIdentifier);
-	
+
 	switch (VarType)
 	{
 	case EVarType::Bool:
@@ -2399,14 +2432,37 @@ void FTouchEngineDynamicVariableStruct::GetOutput(const UTouchEngineInfo* Engine
 		}
 	case EVarType::Int:
 		{
-			const int32 Op = EngineInfo->GetIntegerOutput(VarIdentifier);
-			SetValue(Op);
+			if (bIsArray)
+			{
+				// Read every value of the output, not only the first one. On a failed read, keep the previous values.
+				const TArray<int32> Op = EngineInfo->GetIntegerArrayOutput(VarIdentifier);
+				if (!Op.IsEmpty())
+				{
+					SetValue(Op);
+				}
+			}
+			else
+			{
+				const int32 Op = EngineInfo->GetIntegerOutput(VarIdentifier);
+				SetValue(Op);
+			}
 			break;
 		}
 	case EVarType::Double:
 		{
-			const double Op = EngineInfo->GetDoubleOutput(VarIdentifier);
-			SetValue(Op);
+			if (bIsArray)
+			{
+				const TArray<double> Op = EngineInfo->GetDoubleArrayOutput(VarIdentifier);
+				if (!Op.IsEmpty())
+				{
+					SetValue(Op);
+				}
+			}
+			else
+			{
+				const double Op = EngineInfo->GetDoubleOutput(VarIdentifier);
+				SetValue(Op);
+			}
 			break;
 		}
 	case EVarType::Float:
@@ -2432,17 +2488,24 @@ void FTouchEngineDynamicVariableStruct::GetOutput(const UTouchEngineInfo* Engine
 			if (!bIsArray)
 			{
 				const TouchObject<TEString> Op = EngineInfo->GetStringOutput(VarIdentifier);
-				SetValue(FString(UTF8_TO_TCHAR(Op->string)));
+				if (Op)
+				{
+					SetValue(FString(UTF8_TO_TCHAR(Op->string)));
+				}
 			}
 			else
 			{
 				const FTouchDATFull Op = EngineInfo->GetTableOutput(VarIdentifier);
-
-				TArray<FString> Buffer;
+				if (!Op.TableData)
+				{
+					break;
+				}
 
 				const int32 RowCount = TETableGetRowCount(Op.TableData);
 				const int32 ColumnCount = TETableGetColumnCount(Op.TableData);
 
+				TArray<FString> Buffer;
+				Buffer.Reserve(RowCount * ColumnCount);
 				for (int i = 0; i < RowCount; i++)
 				{
 					for (int j = 0; j < ColumnCount; j++)
@@ -2469,7 +2532,6 @@ void FTouchEngineDynamicVariableStruct::GetOutput(const UTouchEngineInfo* Engine
 		}
 	}
 }
-
 
 FText FTouchEngineDynamicVariableStruct::GetTooltip() const
 {

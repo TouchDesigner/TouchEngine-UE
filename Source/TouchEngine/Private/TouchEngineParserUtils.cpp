@@ -381,7 +381,7 @@ void FTouchEngineParserUtils::SetDefaultStringValue(TEInstance* Instance, FTouch
 
 		TouchObject<TEString> DefaultVal;
 		Result = TEInstanceLinkGetStringValue(Instance, Identifier, TELinkValueDefault, DefaultVal.take());
-		if (Result == TEResultSuccess)
+		if (Result == TEResultSuccess && DefaultVal)
 		{
 			FString DefaultStr{UTF8_TO_TCHAR(DefaultVal->string)};
 			Variable.DefaultValue = DefaultStr;
@@ -394,15 +394,35 @@ void FTouchEngineParserUtils::SetDefaultStringValue(TEInstance* Instance, FTouch
 	}
 	else
 	{
+		// A String array is a DAT (TELinkTypeStringData): its default value is a table
+		TouchObject<TETable> DefaultTable;
+		if (TEInstanceLinkGetTableValue(Instance, Identifier, TELinkValueDefault, DefaultTable.take()) == TEResultSuccess && DefaultTable)
+		{
+			const int32 NumRows = TETableGetRowCount(DefaultTable);
+			const int32 NumColumns = TETableGetColumnCount(DefaultTable);
+			TArray<FString> Cells;
+			Cells.Reserve(NumRows * NumColumns);
+			for (int32 Row = 0; Row < NumRows; ++Row)
+			{
+				for (int32 Column = 0; Column < NumColumns; ++Column)
+				{
+					Cells.Add(FString(UTF8_TO_TCHAR(TETableGetStringValue(DefaultTable, Row, Column))));
+				}
+			}
+			Variable.SetValueAsDAT(Cells, NumRows, NumColumns);
+			return;
+		}
+
+		// Otherwise TouchEngine gives the whole text as a single TEString, which becomes a single cell
 		TouchObject<TEString> DefaultVal;
 		TEResult Result = TEInstanceLinkGetStringValue(Instance, Identifier, TELinkValueDefault, DefaultVal.take());
 
 		if (Result == TEResult::TEResultSuccess)
 		{
 			TArray<FString> Values;
-			for (int32 i = 0; i < Variable.Count; i++)
+			if (DefaultVal)
 			{
-				Values.Add(FString(UTF8_TO_TCHAR(DefaultVal[i].string)));
+				Values.Add(FString(UTF8_TO_TCHAR(DefaultVal->string)));
 			}
 
 			Variable.SetValue(Values);

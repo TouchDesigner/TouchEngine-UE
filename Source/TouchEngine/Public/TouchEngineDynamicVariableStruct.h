@@ -274,9 +274,10 @@ struct TOUCHENGINE_API FTouchEngineDynamicVariableStruct
 	UPROPERTY(Transient)
 	bool bReuseExistingTexture_DEPRECATED = false;
 
-	// Pointer to variable value
+	// Pointer to variable value. Its layout depends on VarType and bIsArray; read it through the GetValueAs functions
 	void* Value = nullptr;
-	size_t Size = 0; // todo: Is the size necessary? Almost never used
+	// For CHOPs, the number of bytes of all channels. For DATs (String arrays), the number of cells. For other arrays, the number of bytes
+	size_t Size = 0;
 
 	/* The minimum value this variable should be able to have. Retrieved from TELinkValueMinimum and is equivalent to the clamp min in TouchDesigner */
 	FVariant ClampMin;
@@ -401,7 +402,18 @@ struct TOUCHENGINE_API FTouchEngineDynamicVariableStruct
 	void SetValue(float InValue);
 	void SetValue(const TArray<float>& InValue);
 	void SetValue(const FColor& InValue) { SetValue(InValue.ReinterpretAsLinear()); }
-	void SetValue(const FLinearColor& InValue) { SetValue(TArray<float>{InValue.R, InValue.G, InValue.B, InValue.A});}
+	/** An RGB variable (3 values) keeps 3 values: TouchDesigner expects that many */
+	void SetValue(const FLinearColor& InValue)
+	{
+		if (bIsArray && Count == 3)
+		{
+			SetValue(TArray<float>{InValue.R, InValue.G, InValue.B});
+		}
+		else
+		{
+			SetValue(TArray<float>{InValue.R, InValue.G, InValue.B, InValue.A});
+		}
+	}
 	void SetValue(const FVector& InValue) { SetValue(TArray<double>{InValue.X, InValue.Y, InValue.Z});}
 	void SetValue(const FTouchEngineCHOP& InValue);
 	void SetValueAsCHOP(const TArray<float>& InValue, int NumChannels, int NumSamples);
@@ -652,8 +664,48 @@ private:
 	};
 	TArray<FDropDownEntry> DropDownData;
 
-	// sets void pointer to UObject pointer, does not copy memory
-	void SetValue(UObject* InValue, size_t InSize);
+	/**
+	 * Strong reference to the texture held in Value. Value is a raw pointer that the garbage collector cannot see, so without this a texture
+	 * referenced only by this variable (for example a render target created in Blueprint) could be destroyed while it is still sent to TouchEngine.
+	 */
+	UPROPERTY(Transient)
+	TObjectPtr<UTexture> TextureValue = nullptr;
+
+	/** How Value is allocated. Clear() frees by this tag, never by VarType, bIsArray or Count, which can change independently of the allocation. */
+	enum class EValueStorage : uint8
+	{
+		None,
+		Bool,          // bool[ValueNum]
+		Int,           // int32[ValueNum]
+		Double,        // double[ValueNum]
+		Float,         // float[ValueNum]
+		String,        // char[], one null-terminated UTF-8 string
+		StringArray,   // char*[ValueNum], each a null-terminated UTF-8 string. For DATs, the cells in row order
+		FloatChannels, // float*[ValueNum], each a float[ValueSamplesPerChannel]. Used by CHOPs
+		Texture        // UTexture*, not owned. Kept alive by TextureValue
+	};
+	EValueStorage ValueStorage = EValueStorage::None;
+	/** Number of elements allocated in Value: values, strings or channels */
+	int32 ValueNum = 0;
+	/** Number of samples in each channel, for FloatChannels */
+	int32 ValueSamplesPerChannel = 0;
+
+	/** Frees the current value and allocates Num zeroed elements of T, tagged with Storage. Scalars are stored as one element. Returns null, with no storage, when Num is 0. */
+	template <typename T>
+	T* AllocateValues(EValueStorage Storage, int32 Num);
+	/** Frees the current value and stores the given strings as UTF-8 */
+	void AllocateStringCells(const TArray<FString>& Cells);
+	/** Frees the current value and makes a deep copy of the value of Other, whatever its storage */
+	void CopyValueFrom(const FTouchEngineDynamicVariableStruct& Other);
+	/** Returns the number of rows and columns of a DAT value. Count holds the rows, and the cells are stored in row order */
+	void GetDATShape(int32& OutNumRows, int32& OutNumColumns) const;
+	/** Returns a new null-terminated UTF-8 copy of the given string, to free with delete[] */
+	static char* DuplicateAsUTF8(const FString& InString);
+	static char* DuplicateCString(const char* InString);
+#if WITH_EDITORONLY_DATA
+	void CopyEditorProperties(const FTouchEngineDynamicVariableStruct& Other);
+#endif
+
 	void Clear();
 
 
@@ -790,9 +842,18 @@ struct TOUCHENGINE_API FTouchEngineDynamicVariableContainer
 
 	// Callback function attached to parent component's TouchEngine parameters loaded delegate
 	void ToxParametersLoaded(const TArray<FTouchEngineDynamicVariableStruct>& VariablesIn, const TArray<FTouchEngineDynamicVariableStruct>& VariablesOut);
-	/* Copies the Default, Min, Max and Dropdown values from the passed in variables */
-	void EnsureMetadataIsSet(const TArray<FTouchEngineDynamicVariableStruct>& VariablesIn);
+	/**
+	 * Copies the scope, the group (ParentIdentifier) and the Default, Min, Max and Dropdown values from the passed in variables.
+	 * The variables are updated in place, none are added or removed.
+	 */
+	void EnsureMetadataIsSet(const TArray<FTouchEngineDynamicVariableStruct>& VariablesIn, const TArray<FTouchEngineDynamicVariableStruct>& VariablesOut = TArray<FTouchEngineDynamicVariableStruct>());
 	void Reset();
+
+	/**
+	 * Compares the input values only, matched by identifier. Outputs change on every cook, so they are not compared.
+	 * Used by the editor to decide if a component differs from its Blueprint default (Reset and Apply Instance Changes, saving).
+	 */
+	bool Identical(const FTouchEngineDynamicVariableContainer* Other, uint32 PortFlags) const;
 
 	void SendInputs(UE::TouchEngine::FTouchVariableManager& VariableManager, const FTouchEngineInputFrameData& FrameData);
 	void GetOutputs(const UTouchEngineInfo* EngineInfo);
@@ -807,6 +868,15 @@ struct TOUCHENGINE_API FTouchEngineDynamicVariableContainer
 	
 	FTouchEngineDynamicVariableStruct* GetDynamicVariableByName(const FString& VarName);
 	FTouchEngineDynamicVariableStruct* GetDynamicVariableByIdentifier(const FString& VarIdentifier);
+};
+
+template<>
+struct TStructOpsTypeTraits<FTouchEngineDynamicVariableContainer> : public TStructOpsTypeTraitsBase2<FTouchEngineDynamicVariableContainer>
+{
+	enum
+	{
+		WithIdentical = true, // see FTouchEngineDynamicVariableContainer::Identical
+	};
 };
 
 // Templated function definitions
@@ -1330,14 +1400,30 @@ void FTouchEngineDynamicVariableStruct::HandleValueChanged(T InValue, const UTou
 template <typename T>
 void FTouchEngineDynamicVariableStruct::HandleValueChangedWithIndex(T InValue, int32 Index, const UTouchEngineInfo* EngineInfo)
 {
-	if (!Value)
+	if (Index < 0)
 	{
-		// if the value doesn't exist,
-		Value = new T[Count];
-		Size = sizeof(T) * Count;
+		return;
 	}
-
-	static_cast<T*>(Value)[Index] = InValue;
+	// Go through SetValue, so the storage always matches Count and the editor-only properties stay in sync
+	TArray<T> Values = GetValue<TArray<T>>();
+	Values.SetNumZeroed(FMath::Max3(Values.Num(), Count, Index + 1));
+	Values[Index] = InValue;
+	SetValue(Values);
 	SetFrameLastUpdatedFromNextCookFrame(EngineInfo);
 }
 #endif
+
+template <typename T>
+T* FTouchEngineDynamicVariableStruct::AllocateValues(const EValueStorage Storage, const int32 Num)
+{
+	Clear();
+	if (Num <= 0)
+	{
+		return nullptr; // An empty array has no storage, like a variable that was never set
+	}
+	T* Values = new T[Num]();
+	Value = Values;
+	ValueStorage = Storage;
+	ValueNum = Num;
+	return Values;
+}
