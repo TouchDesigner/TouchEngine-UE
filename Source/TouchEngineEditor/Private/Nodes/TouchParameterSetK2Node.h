@@ -27,6 +27,9 @@ class TOUCHENGINEEDITOR_API UTouchParameterSetK2Node : public UTouchK2NodeBase
 	GENERATED_BODY()
 
 public:
+	//~ IK2Node_ReferenceIdentityInterface: the name Blueprint text tools use for this node. Persisted in DSL text, keep it stable.
+	virtual FString GetReferenceFamilyWord() const override { return TEXT("SetTouchEngineParameter"); }
+
 
 	//~ Begin UEdGraphNode implementation
 	/** Create our pins */

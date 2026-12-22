@@ -16,13 +16,19 @@
 
 #include "CoreMinimal.h"
 #include "K2Node.h"
+#include "K2Node_ReferenceIdentityInterface.h"
 #include "TouchK2NodeBase.generated.h"
 
 /**
  * Base Touch K2 blueprint node
+ *
+ * Implements IK2Node_ReferenceIdentityInterface so the editor's Blueprint text tools (BlueprintEditorLibrary node references, as used by the
+ * Blueprint DSL) can read and create the TouchEngine nodes. Those tools only name a custom node class on their own when its name starts with
+ * "K2Node_", which ours don't. Each concrete node returns its own stable word from GetReferenceFamilyWord; the base returns none and stays
+ * unnameable. The words end up in saved DSL text, so don't change them.
  */
 UCLASS()
-class TOUCHENGINEEDITOR_API UTouchK2NodeBase : public UK2Node
+class TOUCHENGINEEDITOR_API UTouchK2NodeBase : public UK2Node, public IK2Node_ReferenceIdentityInterface
 {
 	GENERATED_BODY()
 
