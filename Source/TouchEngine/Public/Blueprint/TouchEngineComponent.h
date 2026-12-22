@@ -241,7 +241,14 @@ private:
 	};
 	FTEPreUndoValues PreUndoValues = {};
 
+	/** The ToxAsset whose subsystem events we are bound to, so we can unbind from it when undo, Reset or a copy replaces ToxAsset */
+	TWeakObjectPtr<UToxAsset> BoundToxAsset;
+
 	void HandleAllowRunningInEditorChanged();
+	/** Binds to the subsystem events of the current ToxAsset, and unbinds from the previous one */
+	void BindToToxAssetEvents();
+	/** Restores the scope, group, defaults and ranges of the variables from data the subsystem already has. Never starts a load. */
+	void RestoreToxMetadataFromCache();
 #endif
 	//~ End UObject Interface
 protected:
@@ -340,7 +347,7 @@ private:
 	 */
 	void LoadToxInternal(bool bForceReloadTox, bool bInSkipBlueprintEvents = false, bool bForceReloadFromCache = false);
 	void HandleToxLoaded(const UE::TouchEngine::FTouchLoadResult& LoadResult, bool bLoadedLocalTouchEngine, bool bInSkipBlueprintEvents);
-	/* Copies the Default, Min, Max and Dropdown values of all input DynamicVariables from the given load result */
+	/* Copies the scope, group, Default, Min, Max and Dropdown values of all DynamicVariables from the given load result */
 	void EnsureToxMetadataIsSet(const UE::TouchEngine::FTouchLoadResult& LoadResult);
 	/** Attempts to create an engine instance for this object. Should only be used for in world objects. */
 	TFuture<UE::TouchEngine::FTouchLoadResult> LoadToxThroughComponentInstance();
@@ -363,4 +370,7 @@ private:
 	
 	/** Shared logic for releasing the TouchEngine resources. */
 	void ReleaseResources(EReleaseTouchResources ReleaseMode);
+
+	/** Incremented each time LoadToxInternal starts a load, so the result of a load that a newer one replaced is ignored */
+	uint32 LoadGeneration = 0;
 };

@@ -209,7 +209,51 @@ void UTouchEngineComponentBase::OnToxStartedLoadingThroughSubsystem(UToxAsset* R
 
 void UTouchEngineComponentBase::OnToxLoadedThroughSubsystem(UToxAsset* ReloadedToxAsset, const UE::TouchEngine::FCachedToxFileInfo& LoadResult)
 {
+	if (ReloadedToxAsset != ToxAsset)
+	{
+		return; // A result for the asset this component used before undo, Reset or a copy replaced it
+	}
 	HandleToxLoaded(LoadResult.LoadResult, false, true);
+}
+
+void UTouchEngineComponentBase::BindToToxAssetEvents()
+{
+	if (UToxAsset* PreviousToxAsset = BoundToxAsset.Get())
+	{
+		PreviousToxAsset->GetOnToxStartedLoadingThroughSubsystem().RemoveAll(this);
+		PreviousToxAsset->GetOnToxLoadedThroughSubsystem().RemoveAll(this);
+	}
+	BoundToxAsset = nullptr;
+
+	if (IsValid(ToxAsset))
+	{
+		// Remove first, so binding twice to the same asset does not call us twice
+		ToxAsset->GetOnToxStartedLoadingThroughSubsystem().RemoveAll(this);
+		ToxAsset->GetOnToxLoadedThroughSubsystem().RemoveAll(this);
+		ToxAsset->GetOnToxStartedLoadingThroughSubsystem().AddUObject(this, &UTouchEngineComponentBase::OnToxStartedLoadingThroughSubsystem);
+		ToxAsset->GetOnToxLoadedThroughSubsystem().AddUObject(this, &UTouchEngineComponentBase::OnToxLoadedThroughSubsystem);
+		BoundToxAsset = ToxAsset;
+	}
+}
+
+void UTouchEngineComponentBase::RestoreToxMetadataFromCache()
+{
+	UTouchEngineSubsystem* TESubsystem = GEngine ? GEngine->GetEngineSubsystem<UTouchEngineSubsystem>() : nullptr;
+	if (!IsValid(ToxAsset) || !TESubsystem || !TESubsystem->IsLoaded(ToxAsset))
+	{
+		return; // Only use data the subsystem already has: this must never start a load
+	}
+
+	// Cached data completes the future immediately, so this runs before returning
+	TESubsystem->GetOrLoadParamsFromTox(ToxAsset, ToxLoadTimeout, false)
+		.Next([WeakThis = TWeakObjectPtr<UTouchEngineComponentBase>(this)](const UE::TouchEngine::FCachedToxFileInfo& FileInfo)
+		{
+			UTouchEngineComponentBase* StrongThis = WeakThis.Get();
+			if (StrongThis && FileInfo.LoadResult.IsSuccess())
+			{
+				StrongThis->DynamicVariables.EnsureMetadataIsSet(FileInfo.LoadResult.SuccessResult->Inputs, FileInfo.LoadResult.SuccessResult->Outputs);
+			}
+		});
 }
 #endif
 
@@ -328,10 +372,11 @@ bool UTouchEngineComponentBase::IsRunning() const
 bool UTouchEngineComponentBase::KeepFrameTexture(UTexture2D* FrameTexture, UTexture2D*& Texture)
 {
 	Texture = nullptr;
-	if (EngineInfo)
+	if (EngineInfo && IsValid(FrameTexture))
 	{
 		EngineInfo->Engine->RemoveImportedUTextureFromPool(FrameTexture);
 		Texture = FrameTexture;
+		return true;
 	}
 	return false;
 }
@@ -365,11 +410,7 @@ void UTouchEngineComponentBase::PostEditChangeProperty(FPropertyChangedEvent& Pr
 	const FName PropertyName = (PropertyChangedEvent.Property != nullptr) ? PropertyChangedEvent.Property->GetFName() : NAME_None;
 	if (PropertyName == GET_MEMBER_NAME_CHECKED(UTouchEngineComponentBase, ToxAsset))
 	{
-		if (ToxAsset)
-		{
-			ToxAsset->GetOnToxStartedLoadingThroughSubsystem().AddUObject(this, &UTouchEngineComponentBase::OnToxStartedLoadingThroughSubsystem);
-			ToxAsset->GetOnToxLoadedThroughSubsystem().AddUObject(this, &UTouchEngineComponentBase::OnToxLoadedThroughSubsystem);
-		}
+		BindToToxAssetEvents();
 		DynamicVariables.Reset();
 		BroadcastOnToxReset();
 
@@ -432,7 +473,15 @@ void UTouchEngineComponentBase::PostEditUndo()
 	{
 		HandleAllowRunningInEditorChanged();
 	}
-	
+
+	// Undo or redo can bring back another ToxAsset: listen to that one, and reload it if this component's engine runs the other file
+	BindToToxAssetEvents();
+	if (IsValid(ToxAsset) && IsValid(EngineInfo) && ShouldUseLocalTouchEngine() && (IsLoaded() || IsLoading())
+		&& EngineInfo->Engine->GetToxPath() != GetAbsoluteToxPath())
+	{
+		LoadToxInternal(true, true);
+	}
+
 	PreUndoValues = {};
 }
 
@@ -452,8 +501,22 @@ void UTouchEngineComponentBase::PostReinitProperties()
 	// UBlueprint* Blueprint = IsValid(Owner) ? Cast<UBlueprint>(Owner->GetClass()->ClassGeneratedBy) : nullptr;
 	const AActor* BlueprintCDO = IsValid(Owner) ? Owner->GetClass()->GetDefaultObject<AActor>() : nullptr;
 	UTouchEngineComponentBase* TEComponentCDO = IsValid(BlueprintCDO) ? BlueprintCDO->FindComponentByClass<UTouchEngineComponentBase>() : nullptr;
-	
-	LoadToxInternal(false,true, true); // this ensures the defaults are set
+
+	// The copy can have replaced ToxAsset
+	BindToToxAssetEvents();
+
+	// The engine calls this once for every property it copies. If this component's engine already runs the same file, the copied
+	// values only need to be sent again (below), so do not reload the file each time. Templates never run an engine (see ShouldUseLocalTouchEngine).
+	const bool bIsRunningSameTox = IsValid(EngineInfo) && ShouldUseLocalTouchEngine() && (IsLoaded() || IsLoading())
+		&& EngineInfo->Engine->GetToxPath() == GetAbsoluteToxPath();
+	if (bIsRunningSameTox)
+	{
+		RestoreToxMetadataFromCache();
+	}
+	else
+	{
+		LoadToxInternal(false,true, true); // this ensures the defaults are set
+	}
 	for(FTouchEngineDynamicVariableStruct& DynVarInput : DynamicVariables.DynVars_Input)
 	{
 		if (DynVarInput.Value != nullptr)
@@ -474,7 +537,13 @@ void UTouchEngineComponentBase::PostReinitProperties()
 			DynVarInput.ResetToDefault();
 		}
 	}
-	
+
+	// FrameLastUpdated was copied from the other component and means nothing for this engine: send every input on the next cook
+	for (FTouchEngineDynamicVariableStruct& DynVarInput : DynamicVariables.DynVars_Input)
+	{
+		DynVarInput.FrameLastUpdated = -1;
+	}
+
 	BroadcastOnToxReset(true); // let the UI know if ever
 	
 	Super::PostReinitProperties();
@@ -503,18 +572,34 @@ void UTouchEngineComponentBase::OnRegister()
 	bTickInEditor = bAllowRunningInEditor;
 #endif
 	Super::OnRegister();
+
+#if WITH_EDITOR
+	// Reset Instance Changes, Apply Instance Changes and the propagation of Blueprint changes to instances copy the variables into
+	// this component without telling it (see KI-1 / KI-2). They all end by registering the component again, so refresh here.
+	const UWorld* World = GetWorld();
+	if (!IsTemplate() && !IsRunningCookCommandlet() && IsValid(World) && World->IsEditorWorld() && !World->IsGameWorld())
+	{
+		BindToToxAssetEvents();
+		RestoreToxMetadataFromCache();
+		if (IsRunning())
+		{
+			// A copied FrameLastUpdated belongs to another component, and the copied values would never be sent: send every input on the next cook
+			for (FTouchEngineDynamicVariableStruct& Input : DynamicVariables.DynVars_Input)
+			{
+				Input.FrameLastUpdated = -1;
+			}
+		}
+	}
+#endif
 }
 
 void UTouchEngineComponentBase::Serialize(FArchive& Ar)
 {
-	if (Ar.IsSaving() && !IsValid(ToxAsset))
-	{
-		DynamicVariables.Reset();
-	}
-	
 	Super::Serialize(Ar);
-	
-	if (Ar.IsLoading() && !IsValid(ToxAsset))
+
+	// Variables only make sense with a ToxAsset, so drop stale ones when loading a saved component that has none.
+	// Saving, duplicating (PIE) and recording undo must not change the component, so they are left alone.
+	if (Ar.IsLoading() && !Ar.IsTransacting() && !Ar.HasAnyPortFlags(PPF_Duplicate | PPF_DuplicateForPIE) && !IsValid(ToxAsset))
 	{
 		DynamicVariables.Reset();
 	}
@@ -525,14 +610,8 @@ void UTouchEngineComponentBase::PostLoad()
 	Super::PostLoad();
 
 #if WITH_EDITOR
-	if (IsValid(ToxAsset))
-	{
-		ToxAsset->GetOnToxStartedLoadingThroughSubsystem().RemoveAll(this);
-		ToxAsset->GetOnToxLoadedThroughSubsystem().RemoveAll(this);
-		ToxAsset->GetOnToxStartedLoadingThroughSubsystem().AddUObject(this, &UTouchEngineComponentBase::OnToxStartedLoadingThroughSubsystem);
-		ToxAsset->GetOnToxLoadedThroughSubsystem().AddUObject(this, &UTouchEngineComponentBase::OnToxLoadedThroughSubsystem);
-	}
-	else
+	BindToToxAssetEvents();
+	if (!IsValid(ToxAsset))
 	{
 		DynamicVariables.Reset();
 	}
@@ -997,16 +1076,23 @@ void UTouchEngineComponentBase::LoadToxInternal(bool bForceReloadTox, bool bInSk
 	}
 
 	
+	// A load that finishes after a newer load started, or after ToxAsset changed, must not apply its variables
+	const uint32 ThisLoadGeneration = ++LoadGeneration;
+	auto IsLatestLoad = [ThisLoadGeneration, LoadedToxAsset = TWeakObjectPtr<UToxAsset>(ToxAsset)](const UTouchEngineComponentBase* Component)
+	{
+		return Component->LoadGeneration == ThisLoadGeneration && Component->ToxAsset == LoadedToxAsset.Get();
+	};
+
 	const bool bLoadLocalTouchEngine = ShouldUseLocalTouchEngine();
 	if (bLoadLocalTouchEngine)
 	{
 		TFuture<UE::TouchEngine::FTouchLoadResult> Future = LoadToxThroughComponentInstance();
 		BroadcastOnToxStartedLoading(bInSkipBlueprintEvents);
-		Future.Next([WeakThis = TWeakObjectPtr<UTouchEngineComponentBase>(this), bLoadLocalTouchEngine, bInSkipBlueprintEvents](const UE::TouchEngine::FTouchLoadResult& LoadResult)
+		Future.Next([WeakThis = TWeakObjectPtr<UTouchEngineComponentBase>(this), bLoadLocalTouchEngine, bInSkipBlueprintEvents, IsLatestLoad](const UE::TouchEngine::FTouchLoadResult& LoadResult)
 		{
 			check(IsInGameThread());
 
-			if (WeakThis.IsValid())
+			if (WeakThis.IsValid() && IsLatestLoad(WeakThis.Get()))
 			{
 				WeakThis->HandleToxLoaded(LoadResult, bLoadLocalTouchEngine, bInSkipBlueprintEvents);
 			}
@@ -1015,11 +1101,12 @@ void UTouchEngineComponentBase::LoadToxInternal(bool bForceReloadTox, bool bInSk
 	else
 	{
 		LoadToxThroughCache(bForceReloadTox)
-			.Next([WeakThis = TWeakObjectPtr<UTouchEngineComponentBase>(this), bLoadLocalTouchEngine](const UE::TouchEngine::FCachedToxFileInfo& FileInfo)
+			.Next([WeakThis = TWeakObjectPtr<UTouchEngineComponentBase>(this), bLoadLocalTouchEngine, IsLatestLoad](const UE::TouchEngine::FCachedToxFileInfo& FileInfo)
 			{
 				// If we load through the subsystem, the function HandleToxLoaded will end up being called through the
 				// broadcasted event UTouchEngineComponentBase::GetOnToxLoadedThroughSubsystem, unless it was previously cached.
-				if (UTouchEngineComponentBase* StrongThis = WeakThis.Get())
+				UTouchEngineComponentBase* StrongThis = WeakThis.Get();
+				if (StrongThis && IsLatestLoad(StrongThis))
 				{
 					if (FileInfo.bWasCached)
 					{
@@ -1074,14 +1161,14 @@ void UTouchEngineComponentBase::HandleToxLoaded(const UE::TouchEngine::FTouchLoa
 
 void UTouchEngineComponentBase::EnsureToxMetadataIsSet(const UE::TouchEngine::FTouchLoadResult& LoadResult)
 {
-	if (LoadResult.IsSuccess() && ensure(EngineInfo))
-	{
-		DynamicVariables.EnsureMetadataIsSet(LoadResult.SuccessResult->Inputs);
-		DynamicVariables.SetupForFirstCook(EngineInfo->Engine->GetResourceProvider());
-	}
-	else
+	if (!LoadResult.IsSuccess())
 	{
 		ErrorMessage = LoadResult.FailureResult->ErrorMessage;
+	}
+	else if (ensure(EngineInfo))
+	{
+		DynamicVariables.EnsureMetadataIsSet(LoadResult.SuccessResult->Inputs, LoadResult.SuccessResult->Outputs);
+		DynamicVariables.SetupForFirstCook(EngineInfo->Engine->GetResourceProvider());
 	}
 }
 
@@ -1109,12 +1196,9 @@ void UTouchEngineComponentBase::CreateEngineInfo()
 
 	const TSharedPtr<UE::TouchEngine::FTouchEngine> Engine = EngineInfo->Engine;
 	
-	// We may have already started the engine earlier and just suspended it - these properties can only be set before an instance is spun up
-	if (!Engine->HasCreatedTouchInstance())
-	{
-		Engine->SetCookMode(CookMode == ETouchEngineCookMode::Independent);
-		Engine->SetFrameRate(TEFrameRate);
-	}
+	// Also when the instance was kept from an earlier load: the cook mode is used from the next load on, and the frame rate right away
+	Engine->SetCookMode(CookMode == ETouchEngineCookMode::Independent);
+	Engine->SetFrameRate(TEFrameRate);
 }
 
 FString UTouchEngineComponentBase::GetAbsoluteToxPath() const
@@ -1135,6 +1219,12 @@ FString UTouchEngineComponentBase::GetAbsoluteToxPath() const
 
 bool UTouchEngineComponentBase::ShouldUseLocalTouchEngine() const
 {
+	// Blueprint templates and class defaults never run: they read the tox file's variables through the subsystem, like the details panel does
+	if (IsTemplate())
+	{
+		return false;
+	}
+
 	// if this is a world object that has begun play we should use the local TouchEngine instance
 #if WITH_EDITOR
 	return HasBegunPlay() || bAllowRunningInEditor;
