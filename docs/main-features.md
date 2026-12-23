@@ -129,7 +129,7 @@ See [How to work with CHOPs](how-tos/work-with-CHOPs.md).
 
 ### TOPs
 
-- **Keep Frame Texture**: keeps a texture returned by **Get TouchEngine Output**. For performance, TOP outputs use temporary textures that go back into a pool once a newer value has been received. Call this node to take the texture out of the pool so it is not overwritten. Use the **Texture** output pin, not the return value.
+- **Keep Frame Texture**: keeps a texture returned by **Get TouchEngine Output**. For performance, TOP outputs use temporary textures that go back into a pool once a newer value has been received. Call this node to take the texture out of the pool so it is not overwritten. From then on, use the texture of the **Texture** output pin. If the texture was already reused for a newer frame, or doesn't come from this component, the node returns false and **Texture** is empty.
 - **Refresh Texture Sampler**: recreates the texture's sampler from its current Filter, Address X, Address Y, Address Z and Mip Bias settings. It works on any texture, including ones not created by TouchEngine, but might not work with texture types that have their own implementation. Returns true if the texture and its resource were valid.
 
 See [How to work with TOPs](how-tos/work-with-TOPs.md).
