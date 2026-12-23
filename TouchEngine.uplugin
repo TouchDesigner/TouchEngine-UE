@@ -1,7 +1,7 @@
 {
 	"FileVersion": 3,
 	"Version": 1,
-	"VersionName": "1.9.0",
+	"VersionName": "1.9.1",
 	"FriendlyName": "TouchEngine",
 	"Description": "TouchDesigner's TouchEngine Plugin for UE5",
 	"Category": "Other",

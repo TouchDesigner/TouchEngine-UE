@@ -4,7 +4,7 @@
 
 * **Current Unreal Engine version:** `5.9.x`
 * **Current TouchEngine version:** `2025.33550+`
-* **Current Plugin version:** `1.9.0`
+* **Current Plugin version:** `1.9.1`
 * **Supported platform:** Windows (Win64)
 * **Supported RHI:** DirectX 12 only. DirectX 11 and Vulkan are not supported.
 
