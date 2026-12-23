@@ -102,7 +102,14 @@ namespace UE::TouchEngine::D3DX12
 			)
 				.SetNumMips(ExistingTextureDesc.NumMips)
 				.SetNumSamples(ExistingTextureDesc.NumSamples)
-				.SetFlags(TexCreate_Shared | TexCreate_RenderTargetable | TexCreate_External);
+				.SetFlags(TexCreate_Shared | TexCreate_External);
+
+			// D3D12 cannot create a render target in a format that does not support it, such as the block compressed formats Unreal uses for
+			// imported textures by default (DXT1, DXT5, BC7...). Asking for one is a fatal RHI error, and copying into the texture does not need it.
+			if (EnumHasAnyFlags(GPixelFormats[ExistingTextureDesc.Format].Capabilities, EPixelFormatCapabilities::RenderTarget))
+			{
+				TextureDesc.AddFlags(ETextureCreateFlags::RenderTargetable);
+			}
 			
 			if (EnumHasAnyFlags(ExistingTextureDesc.Flags, ETextureCreateFlags::SRGB))
 			{
