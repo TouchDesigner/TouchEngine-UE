@@ -29,7 +29,11 @@ Build each channel, put the channels in an array with the standard array nodes, 
 **Set TouchEngine Input** also accepts simpler types and converts them to a CHOP:
 
 - an array of floats becomes one channel with one sample per value;
-- a single CHOP Channel, or an array of CHOP Channels, becomes a CHOP with those channels.
+- a single CHOP Channel becomes a CHOP with that channel. To send several channels, make a CHOP from the array of channels first (see [Combine channels](#combine-channels)).
+
+### CHOP inputs that are not set
+
+Until a CHOP is sent, the In CHOP keeps its own content, like an In CHOP that isn't connected in TouchDesigner. Use it for default values in your `.tox`. To send an empty CHOP on purpose, pass an empty one to **Set TouchEngine Input**.
 
 ## Read a CHOP from TouchEngine
 

@@ -19,7 +19,7 @@ The TouchEngine Component has its own **Begin Play** and **End Play** events. Un
 
 ## Breakpoints and debugging
 
-Blueprint breakpoints don't stop execution while **Allow Running in Editor** is on, because the component runs on the editor's own thread.
+Blueprint breakpoints don't stop execution while **Allow Running in Editor** is on, because the component runs in the editor world, without a play session.
 
 You can still watch the data flow on a running component, as in the screenshot below, and the Output Log shows when a breakpoint is reached.
 

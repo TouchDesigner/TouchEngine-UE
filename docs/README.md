@@ -9,6 +9,7 @@
     * [How to work with CHOPs](how-tos/work-with-CHOPs.md)
     * [How to work with TOPs](how-tos/work-with-TOPs.md)
     * [How to work with DATs](how-tos/work-with-DATs.md)
+    * [How to use the plugin with the Unreal MCP](how-tos/work-with-Unreal-MCP.md)
     * [How to upgrade from 1.1.0 to 1.2.0](how-tos/upgrade-1.1.0-to-1.2.0.md) (legacy)
 * [Sync Modes](sync-modes.md)
 * [Packaging](packaging.md)

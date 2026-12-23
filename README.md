@@ -14,7 +14,7 @@ This repository contains the plugin. For a project with ready-to-run examples of
 
 ## Requirements
 
-- **TouchDesigner installed** on every machine that runs the project, including machines that only run a packaged build. We recommend the [latest official version](https://derivative.ca/download).
+- **TouchDesigner 2025.33550 or newer installed** on every machine that runs the project, including machines that only run a packaged build. We recommend the [latest official version](https://derivative.ca/download).
 - **A paid license**: TouchDesigner or TouchPlayer (Commercial, Pro or Educational). TouchEngine does not work with Non-Commercial licenses.
 - **Unreal Engine 5.9 on Windows**, with DirectX 12 as the default RHI.
 - **Visual Studio 2026** (recommended), or Visual Studio 2022 17.14 or newer, only if you build the plugin from source or package a Blueprint-only project. See [Packaging](docs/packaging.md#3-blueprint-only-projects).
@@ -33,7 +33,7 @@ To install from source, update the plugin, or choose which TouchDesigner build i
 - [Installation](docs/install.md): requirements, installing a release or from source, updating.
 - [Getting Started](docs/getting-started.md): create a TouchEngine Actor, import a `.tox`, read and write values.
 - [Main Features](docs/main-features.md): Details panel settings, events and Blueprint nodes.
-- [How-tos](docs/how-tos.md): working in the editor, and working with parameters, CHOPs, TOPs and DATs.
+- [How-tos](docs/how-tos.md): working in the editor, with parameters, CHOPs, TOPs and DATs, and with AI agents through the Unreal MCP.
 - [Sync Modes](docs/sync-modes.md): cook modes, frame IDs, the input buffer and timeouts.
 - [Packaging](docs/packaging.md): what to set up before packaging a project.
 - [FAQ and troubleshooting](docs/FAQ.md), including the [known issues](docs/FAQ.md#known-issues).

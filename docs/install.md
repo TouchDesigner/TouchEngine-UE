@@ -43,16 +43,27 @@ Then [enable the plugin](#enable-the-plugin).
 
 ### Run the automated tests
 
-If you change the plugin's source, the plugin's automation tests check how it stores, copies, compares, saves and loads parameter values. They need neither TouchDesigner nor a GPU.
+If you change the plugin's source, run the plugin's automation tests:
+
+| Tests | What they check | What they need |
+|---|---|---|
+| `TouchEngine.DynamicVariable` | How values are stored, copied, compared, saved and loaded | Nothing else |
+| `TouchEngine.BlueprintNodes` | The types that each Blueprint node takes, and the warnings about deprecated names | Nothing else |
+| `TouchEngine.Documentation` | That every node, pin, function, property and event that Blueprints can use has a tooltip | Nothing else |
+| `TouchEngine.Integration` | Loading a `.tox`, parameters, CHOPs, DATs, TOPs and timeouts, with a real TouchEngine | TouchDesigner, its license, and DirectX 12 |
+
+The integration tests are skipped when TouchDesigner isn't installed, or when the editor doesn't run on DirectX 12.
 
 - In the editor: open **Tools > Test Automation**, filter on `TouchEngine`, and run the tests.
-- From a command line:
+- From a command line, all the tests:
 
   ```
-  "<UE folder>\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "<project>.uproject" -ExecCmds="Automation RunTests TouchEngine; Quit" -TestExit="Automation Test Queue Empty" -unattended -nullrhi -nosplash
+  "<UE folder>\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "<project>.uproject" -ExecCmds="Automation RunTests TouchEngine; Quit" -unattended -nosplash -RenderOffscreen -dx12
   ```
 
-The tests are in `Source/TouchEngine/Private/Tests`.
+- On a machine without a GPU, replace `-RenderOffscreen -dx12` with `-nullrhi`. The integration tests are then left out.
+
+The tests are in `Source/TouchEngine/Private/Tests` and `Source/TouchEngineEditor/Private/Tests`. The integration tests use the `.tox` files in the `Tox` folder next to them.
 
 ## Enable the plugin
 

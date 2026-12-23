@@ -66,8 +66,8 @@ Once the `.tox` is loaded, the **Component Settings** section of the Details pan
 ![The TouchEngine Component in the Details panel](assets/getting-started/touchengine_component_panel.png?raw=true)
 
 - You can edit parameters and inputs directly in the Details panel.
-- Hover over a name to see its identifier. For parameters, it is the parameter name in TouchDesigner. For inputs and outputs, it is the name of the In or Out operator.
-- In Blueprints, pass that identifier to these nodes:
+- Hover over a name to see its details. The **Name** line is the name to use in Blueprints. For parameters, it is the parameter name in TouchDesigner. For inputs and outputs, it is the name of the In or Out operator.
+- In Blueprints, pass that name to these nodes:
   - **Set TouchEngine Parameter** and **Get TouchEngine Parameter**
   - **Set TouchEngine Input** and **Get TouchEngine Input**
   - **Get TouchEngine Output**

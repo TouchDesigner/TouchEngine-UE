@@ -54,27 +54,30 @@ The queue also adds a delay. In Independent mode, when Unreal runs as fast as To
 
 For example, with this queue:
 
-* Frame 20: set the Pulse input `i/pulse` to true, and the Int input `i/int` to 10
-* Frame 21: set the Float input `i/float` to 20.0
-* Frame 22: set the Pulse input `i/pulse` to true, and the Float input `i/float` to 15.0
+* Frame 20: set the Pulse parameter `Pulse` to true, and the Int parameter `Count` to 10
+* Frame 21: set the Float parameter `Speed` to 20.0
+* Frame 22: set the Pulse parameter `Pulse` to true, and the Float parameter `Speed` to 15.0
 
 If frame 20 is dropped, its values move to frame 21, which becomes:
 
-* Frame 21: set `i/pulse` to true, `i/int` to 10, and `i/float` to 20.0
+* Frame 21: set `Pulse` to true, `Count` to 10, and `Speed` to 20.0
 
 If frame 21 is then dropped too, its values move to frame 22, which becomes:
 
-* Frame 22: set `i/pulse` to true, `i/int` to 10, and `i/float` to 15.0
+* Frame 22: set `Pulse` to true, `Count` to 10, and `Speed` to 15.0
 
-The value of `i/pulse` from frame 20 and the value of `i/float` from frame 21 were discarded, because frame 22 sets them too. This also means that the pulse `i/pulse` is only sent once, not twice.
+The value of `Pulse` from frame 20 and the value of `Speed` from frame 21 were discarded, because frame 22 sets them too. This also means that `Pulse` is only pulsed once, not twice.
 
 ## Timeouts
 
-Two settings in the component's advanced settings limit how long the component waits for TouchEngine:
+Three settings in the component's advanced settings limit how long the component waits for TouchEngine:
 
 - **Tox Load Timeout** (30 s by default): if the `.tox` takes longer to load, the load is cancelled and reported as failed.
 - **Cook Timeout** (0.3 s by default): if a cook takes longer, it is cancelled, **On End Frame** reports **Touch Engine Cook Timeout**, and the component keeps running with the next frame. The time is counted from when the component starts processing the cook, so time spent waiting in the input buffer doesn't count.
+- **First Cook Timeout** (5 s by default): replaces the Cook Timeout for the first cook after the `.tox` loads. That cook is slower than the next ones, because TouchEngine creates its resources and compiles its shaders. This setting is ignored when it is shorter than the Cook Timeout.
 
-In Synchronized mode, Unreal waits for each cook, up to the Cook Timeout. Keep the timeout low in that mode, or the application can become unresponsive.
+In Synchronized mode, Unreal waits for each cook, up to the Cook Timeout. Keep the timeout low in that mode, or the application can become unresponsive. Unreal also waits for the first cook, up to the First Cook Timeout, once each time the `.tox` loads. If that pause is visible, load the `.tox` earlier, for example behind a loading screen.
+
+TouchEngine can still be busy with a cook that timed out. The component starts the next cook when TouchEngine is done with it. In Synchronized mode, Unreal doesn't wait during that time, and the values you set are sent with the next cook.
 
 If a heavy `.tox` regularly times out, raise the Cook Timeout, or use Independent or Delayed Synchronized mode.

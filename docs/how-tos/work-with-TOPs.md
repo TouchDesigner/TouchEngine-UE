@@ -10,7 +10,7 @@ TOPs are exchanged with Unreal as textures. You use them like any other texture 
 
 ## Get a texture from TouchEngine (TOP outputs)
 
-**Get TouchEngine Output** returns a texture. For performance, this is a temporary texture that goes back into a pool once a newer value has been received from TouchEngine. The pool size is the **Imported Texture Pool Size** setting.
+**Get TouchEngine Output** returns a **Texture 2D**. For performance, this is a temporary texture that goes back into a pool once a newer value has been received from TouchEngine. The pool size is the **Imported Texture Pool Size** setting.
 
 - **Keep Frame Texture**: takes a texture out of the pool so that it is not overwritten. Call it if you need to keep a frame longer than until the next output, and use its **Texture** output pin.
 - **Refresh Texture Sampler**: recreates the texture's sampler after you change its Filter, Address X, Address Y, Address Z or Mip Bias settings. It works on any texture, including ones not created by TouchEngine, but might not work with texture types that have their own implementation. Returns true if the texture and its resource were valid.
@@ -25,7 +25,7 @@ As a rule of thumb, textures meant to be displayed, and textures that don't need
 
 > ⚠️ **TouchDesigner TOPs are not sRGB by default.** See [sRGB in TouchDesigner](https://docs.derivative.ca/SRGB).
 >
-> Unreal applies a gamma correction to the textures it receives. An 8-bit texture coming out of TouchEngine is treated as sRGB, so what you see in Unreal can differ from what you see in TouchDesigner.
+> Unreal only treats a texture as sRGB when TouchEngine shares it in an sRGB pixel format. Otherwise its values are read as linear, for 8-bit textures too, so a picture can look brighter in Unreal than in TouchDesigner.
 
 To get matching results, either:
 

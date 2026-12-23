@@ -12,10 +12,10 @@ The Details panel is where you set up the TouchEngine Component.
 | Reload Tox | | Button. Reloads the `.tox`, for example after you saved a new version from TouchDesigner or changed its parameters, inputs or outputs. To reload it for every component that uses it, right-click its Tox Asset in the Content Browser and choose **Reimport**. |
 | Allow Running in Editor | Off | Loads the `.tox` in the editor, without pressing Play. In Blueprints, use the component's own **Begin Play** and **End Play** events in this case. See [How to use the plugin in editor mode](how-tos/work-in-editor.md). |
 | Load On Begin Play | On | In Play In Editor and in packaged builds, starts TouchEngine and loads the `.tox` when play begins. Turn it off to load it yourself with **Start TouchEngine** or **Load Tox**. |
-| Cook Mode | Independent | How TouchEngine's time follows Unreal's, and whether Unreal waits for each cook. A change applies the next time the `.tox` loads. See [Sync Modes](sync-modes.md). |
+| Cook Mode | Independent | How TouchEngine's time follows Unreal's, and whether Unreal waits for each cook. TouchEngine's time changes the next time the `.tox` loads; whether Unreal waits changes right away. Reload the `.tox` after changing the mode. See [Sync Modes](sync-modes.md). |
 | TE Frame Rate | 60 | The frame rate at which the TouchEngine process runs. A change applies the next time the `.tox` loads. |
 | Input Buffer Limit | 10 | In Independent and Delayed Synchronized modes, how many cooks can wait while another one is being processed. See [Sync Modes](sync-modes.md#input-buffer-limit). |
-| Component Settings | | The parameters, inputs and outputs of the loaded `.tox`, created when it loads. Parameters are read and written with **Get / Set TouchEngine Parameter**. Inputs are written with **Set TouchEngine Input**, and outputs are read with **Get TouchEngine Output**. Changes made here can be undone with **Ctrl+Z**. |
+| Component Settings | | The parameters, inputs and outputs of the loaded `.tox`, created when it loads. A new component starts with the values saved in the `.tox`. Parameters are read and written with **Get / Set TouchEngine Parameter**. Inputs are read and written with **Get / Set TouchEngine Input**, and outputs are read with **Get TouchEngine Output**. Changes made here can be undone with **Ctrl+Z**. |
 
 **Advanced settings** (expand the section to see them):
 
@@ -26,6 +26,7 @@ The Details panel is where you set up the TouchEngine Component.
 | Imported Texture Pool Size | 20 | How many textures are kept for TOP outputs (textures received from TouchEngine). Only applies if changed before the `.tox` loads. |
 | Tox Load Timeout | 30 s | How long to wait for the `.tox` to load before giving up. |
 | Cook Timeout | 0.3 s | How long a cook can take before it's cancelled. The component then reports a **Touch Engine Cook Timeout** result and keeps running. In Synchronized mode, Unreal waits for each cook, so a high value can make the application unresponsive. See [Sync Modes](sync-modes.md#timeouts). |
+| First Cook Timeout | 5 s | How long the first cook after the `.tox` loads can take. That cook is slower than the next ones. Only used when longer than the Cook Timeout. See [Sync Modes](sync-modes.md#timeouts). |
 
 ## Events
 
@@ -55,7 +56,7 @@ To add an event to a Blueprint, select the TouchEngine Component in the **Compon
     - **Cancelled**: TouchEngine was shut down while the frame was cooking.
     - **Bad Request**: the request was invalid, or the TouchEngine instance was not valid when the cook started.
     - **Failed To Start Cook**: TouchEngine returned an error when the frame was started.
-    - **Touch Engine Cook Timeout**: TouchEngine didn't finish the cook within the **Cook Timeout**.
+    - **Touch Engine Cook Timeout**: TouchEngine didn't finish the cook within the **Cook Timeout**, or the **First Cook Timeout** for the first cook.
   - **Frame Data**:
     - **Frame ID**: the same ID as in the matching **On Start Frame**.
     - **Tick Latency**: how many Unreal ticks passed since the matching **On Start Frame**.
@@ -90,14 +91,30 @@ To add an event to a Blueprint, select the TouchEngine Component in the **Compon
 
 ### Reading and writing values
 
-- **Set TouchEngine Parameter**: sends a value to a parameter. Changes made in the Details panel are also sent to TouchEngine. A parameter with several values, such as a 3-value float or a color, must be set with an array, a vector or a color: a single value is refused and reported in the Message Log.
+- **Set TouchEngine Parameter**: sends a value to a parameter. Changes made in the Details panel are also sent to TouchEngine. A parameter with several values, such as a 3-value float or a color, must be set with an array, a vector or a color that has the same number of values: anything else is refused, reported in the Message Log, and the node returns false.
 - **Get TouchEngine Parameter**: returns the current value of a parameter.
 - **Set TouchEngine Input**: sends a value to an input. It must be a valid value for the input's type: CHOP, DAT or TOP. For TOPs, the texture is copied when the node runs.
 - **Get TouchEngine Input**: returns the value currently set for an input.
-- **Get TouchEngine Output**: returns the value of an output: a CHOP structure, a DAT object or a texture (TOP).
+- **Get TouchEngine Output**: returns the value of an output: a CHOP structure, a DAT object or a texture (TOP). An empty DAT is returned as a DAT object with 0 rows.
 - **Get TouchEngine Component**: returns the TouchEngine Component of a TouchEngine Actor.
 
-Pass these nodes the identifier shown when you hover over a name in the Details panel. Names that include the older `p/`, `i/` or `o/` prefix also work.
+The **Value** pin takes the type of the pin you connect to it. The type has to fit the parameter, input or output:
+
+| In the `.tox` | Types for **Value** |
+|---|---|
+| Parameters | See [How to work with parameters](how-tos/work-with-Pars.md#supported-parameter-types). |
+| CHOP input | TouchEngine CHOP. Also TouchEngine CHOP Channel or an array of floats, for a single channel. |
+| DAT input | Array of strings, for a column of cells. **Set TouchEngine Input** also takes a string, for a single cell. |
+| TOP input | To write: any texture, including render targets. To read: Texture or Texture 2D. |
+| CHOP output | TouchEngine CHOP |
+| DAT output | TouchEngine DAT |
+| TOP output | Texture or Texture 2D |
+
+You can't connect a type that the node never supports. The other types are checked when the node runs: if the type doesn't fit, the node returns false and the Message Log tells what is needed.
+
+Pass these nodes the name shown on the **Name** line of the tooltip when you hover over a parameter, input or output in the Details panel.
+
+> ⚠️ **Names that start with `p/`, `i/` or `o/` are deprecated.** Older versions of the plugin used these prefixes, and let the input and output nodes reach parameters with `p/`. They still work, but compiling the Blueprint gives a warning that tells which node and name to use instead. Use **Get / Set TouchEngine Parameter** for parameters, and remove the prefix from the name.
 
 ### CHOPs
 

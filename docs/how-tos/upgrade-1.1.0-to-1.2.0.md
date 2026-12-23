@@ -8,7 +8,7 @@ This is a breaking change.
 
 They are now Structures. They carry more features and make them easier to work with.
 
-At first, your project might fail to compile and they are a few tweaks that will be need in your blueprints.
+At first, your project might fail to compile, and there are a few tweaks that will be needed in your blueprints.
 
 Most of it should be answered here.
 
@@ -30,11 +30,11 @@ They should be easily fixed overall.
 
 ![Untitled](../assets/how-tos-upgrade-1.1.0-to-1.2.0/Untitled%201.png)
 
-The node changed. You can just right click it and click âRefreshâ for the error to disappear.
+The node changed. You can just right click it and click "Refresh" for the error to disappear.
 
 ![Untitled](../assets/how-tos-upgrade-1.1.0-to-1.2.0/Untitled%202.png)
 
-Now, keep in mind that this Value pin doesnât output what you expect it to output anymore. But as a wildcard, it is likely still set to output the previous, now invalid type.
+Now, keep in mind that this Value pin doesn't output what you expect it to output anymore. But as a wildcard, it is likely still set to output the previous, now invalid type.
 
 This is now outputting a TouchEngine CHOP Structure. It means that what happens down your blueprint flow and how you used to use this value might be impacted negatively.
 
@@ -48,7 +48,7 @@ We consider a blueprint with a variable named CHOP, of type Object.
 
 You might have Get CHOP or Set CHOP nodes in your blueprint.
 
-Youâll see that they are still set to UObjects.
+You'll see that they are still set to UObjects.
 
 Change your variable type to TouchEngine CHOP like in the following screenshot:
 
@@ -82,13 +82,13 @@ In my origin blueprint, I can now pass a TouchEngine CHOP.
 
 There might be cases where you used an Is Valid node to confirm that a UObject was of a valid format to use down your blueprint.
 
-This node is not compatible with our new CHOP type. You can instead use the âIs Validâ node of the TouchEngine section.
+This node is not compatible with our new CHOP type. You can instead use the **Is CHOP Input Valid** node of the TouchEngine section.
 
-Note that this node can be costly and you shouldnât abuse it.
+Note that this node can be costly and you shouldn't abuse it.
 
-You can assume that a CHOP is always valid when itâs outputted from the Get TouchEngine Output node.
+You can assume that a CHOP is always valid when it's outputted from the Get TouchEngine Output node.
 
-Use the node to confirm that there is at least 1 channel or that all channels have the same number of samples.
+Use the node to confirm that all channels have the same number of samples. A CHOP without channels is also valid: use **Get Num Channels** to confirm that there is at least one.
 
 ## Num Channels, Num Samples
 
@@ -108,7 +108,7 @@ You will now need to pass a TouchEngine CHOP.
 
 This is now getting the first channel of my TouchEngine CHOP Structure.
 
-Alternatively, because TouchEngine CHOPs are now structures, you can split the pin by doing a right click on the pin, when itâs a TouchEngine CHOP, to work with an array of channels right away.
+Alternatively, because TouchEngine CHOPs are now structures, you can split the pin by doing a right click on the pin, when it's a TouchEngine CHOP, to work with an array of channels right away.
 
 ![Untitled](../assets/how-tos-upgrade-1.1.0-to-1.2.0/Untitled%2012.png)
 
@@ -116,7 +116,7 @@ becomes
 
 ![Untitled](../assets/how-tos-upgrade-1.1.0-to-1.2.0/Untitled%2013.png)
 
-This is the same as using âbreakâ:
+This is the same as using "break":
 
 ![Untitled](../assets/how-tos-upgrade-1.1.0-to-1.2.0/Untitled%2014.png)
 
@@ -126,7 +126,7 @@ You can then use a traditional getter instead of Get Channel to get to the chann
 
 ## Pass around references, not copies
 
-When passing data between blueprints, they are cases, often, where you want to make sure you pass a reference to your TouchEngine CHOP and not make a copy everytime you pass from blueprint to blueprint.
+When passing data between blueprints, there are often cases where you want to make sure you pass a reference to your TouchEngine CHOP and not make a copy every time you pass from blueprint to blueprint.
 
 ![Untitled](../assets/how-tos-upgrade-1.1.0-to-1.2.0/Untitled%2016.png)
 
@@ -134,9 +134,9 @@ This is a side effect of being more flexible, the TouchEngine CHOP can have a ne
 
 Note that overall, you should only see experience and performance improvements.
 
-## Event cause some blueprint compilation errors
+## Events cause some blueprint compilation errors
 
-Some events have changed slightly. For instance, if you were using Get Outputs it is now On Outputs Received. Blueprints might not compile. It is easily solvable by replacing the event node by the new one.
+Some events have changed slightly. For instance, if you were using Get Outputs, it is now On End Frame. Blueprints might not compile. It is easily solvable by replacing the event node by the new one.
 
 ## Passing an array of floats to a TouchEngine Input
 

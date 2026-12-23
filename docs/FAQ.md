@@ -2,7 +2,7 @@
 
 When something goes wrong, check these first:
 
-- **Message Log** (**Window > Developer Tools > Message Log**, under the TouchEngine category): the plugin reports loading and cooking errors there.
+- **Message Log** (**Window > Message Log**, under the TouchEngine category): the plugin reports loading and cooking errors there.
 - **Output Log** (**Window > Output Log**): filter on `LogTouchEngine` for details. For more, enter `log LogTouchEngine Verbose` in the console. `log LogTouchEngineTECalls Log` also logs every call to the TouchEngine API, which is a lot of output. To log from startup, or to report a freeze (when the console can't be reached), start the editor with `-LogCmds="LogTouchEngine Verbose, LogTouchEngineTECalls Log"` instead; the log is written to the project's `Saved/Logs` folder.
 
 Sections:
@@ -89,7 +89,13 @@ That's expected: the plugin starts TouchEngine processes in the background, for 
 
 TouchEngine didn't finish the cook within the component's **Cook Timeout** (0.3 seconds by default, in the advanced settings). Raise the timeout for a heavy `.tox`, or use Independent or Delayed Synchronized mode. See [Sync Modes: Timeouts](sync-modes.md#timeouts).
 
-A single timeout right after a `.tox` loads is common: the first cook is often slower than the next ones. It shows as a **TouchEngine Warning** notification and a Message Log entry, and the component carries on with the next frame. If you load several `.tox` files at once, expect one per component.
+The first cook after a `.tox` loads is slower than the next ones, so it has its own setting, **First Cook Timeout** (5 seconds by default). Raise it if the timeout only happens right after loading, for example when a heavy `.tox` or several `.tox` files load at once.
+
+Each timeout adds an entry to the Message Log. The **TouchEngine Warning** notification only shows for the first warning after each load.
+
+### Compiling a Blueprint warns that names that start with "p/" are deprecated.
+
+The name on a TouchEngine node starts with `p/`, `i/` or `o/`, as in older versions of the plugin. It still works. To remove the warning, use the node and the name that the warning gives, for example **Get TouchEngine Parameter** with the name `Speed` instead of **Get TouchEngine Output** with `p/Speed`. When the name comes from a variable, the compiler can't check it: the warning is then in the Message Log when the node runs.
 
 ### A texture input only updates once.
 
