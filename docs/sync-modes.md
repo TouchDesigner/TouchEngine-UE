@@ -38,11 +38,19 @@ The whole frame is processed within the same Unreal tick, so an **On Start Frame
 
 In the other modes, there can be several **On Start Frame** events before the first **On End Frame** arrives.
 
+## Choosing the TE Frame Rate
+
+In Synchronized and Delayed Synchronized modes, TouchEngine's time follows Unreal's, but it only moves in steps of one TouchEngine frame. When Unreal runs faster than **TE Frame Rate**, several Unreal frames fall into the same TouchEngine frame. TouchEngine then skips the cook: **On End Frame** still reports **Success**, with **Was Frame Dropped** set to true, and the outputs keep their previous values. The outputs are never from the wrong frame, but they change less often than Unreal does.
+
+To get a new output on every Unreal frame, set **TE Frame Rate** at least as high as the highest frame rate Unreal can reach, for example 240. TouchEngine still cooks only once for each Unreal frame. In the `.tox`, use `absTime.seconds` and not `absTime.frame` for anything that has to move at a constant speed.
+
 ## Input buffer limit
 
 In Independent and Delayed Synchronized modes, a frame is sent on every tick, but TouchEngine processes only one at a time. The other frames wait in a queue, and the next one starts when the current cook is done.
 
 The **Input Buffer Limit** setting (10 by default) sets the size of that queue. When it is full, the oldest waiting frame is dropped and its values are merged into the next frame, so that they are still sent. The dropped frame's **On End Frame** reports the result **Inputs Discarded**.
+
+The queue also adds a delay. In Independent mode, when Unreal runs as fast as TouchEngine or faster, the queue fills up and stays full, so the outputs are about as many TouchEngine frames late as the limit: around 170 ms with the default of 10 at 60 fps. When the outputs have to react quickly, set the limit to 1. Values that were set in a dropped frame are still sent, as described above.
 
 For example, with this queue:
 
