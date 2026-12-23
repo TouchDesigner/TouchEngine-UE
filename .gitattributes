@@ -11,3 +11,6 @@
 *.c++ crlf diff
 *.hpp crlf diff
 *.h crlf diff
+
+###### TouchDesigner
+*.tox binary
