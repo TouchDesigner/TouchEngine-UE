@@ -249,6 +249,8 @@ namespace UE::TouchEngine
 		
 		void OnInstancedLoaded_AnyThread(TEInstance* Instance, TEResult Result);
 		void FinishLoadInstance_AnyThread(TEInstance* Instance);
+		/** When Result reports component errors or warnings, fetch TouchEngine's detailed list (operator path + text) and add each entry to the error log. The log shows each distinct entry once. */
+		void LogComponentErrors_AnyThread(TEInstance* Instance, TEResult Result);
 		void OnLoadError_AnyThread(const FString& BaseErrorMessage = {}, TOptional<TEResult> Result = {});
 		TPair<TEResult, TArray<FTouchEngineDynamicVariableStruct>> ProcessTouchVariables(TEInstance* Instance, TEScope Scope);
 

@@ -577,6 +577,43 @@ namespace UE::TouchEngine
 		return { TouchResources.TouchEngineInstance.get(), TouchResources.ErrorLog, TouchResources.ResourceProvider, TouchResources.VariableManager, TouchResources.FrameCooker };
 	}
 
+	void FTouchEngine::LogComponentErrors_AnyThread(TEInstance* Instance, TEResult Result)
+	{
+		if (!Instance || (Result != TEResultComponentErrors && Result != TEResultComponentWarnings))
+		{
+			return;
+		}
+		const TSharedPtr<FTouchErrorLog> ErrorLog = GetCallbackResources_AnyThread().ErrorLog;
+		if (!ErrorLog)
+		{
+			return;
+		}
+
+		TouchObject<TEErrorArray> Errors;
+		const TEResult GetResult = TEInstanceGetErrors(Instance, Errors.take());
+		if (GetResult != TEResultSuccess || !Errors)
+		{
+			UE_LOG(LogTouchEngine, Log, TEXT("TEInstanceGetErrors returned `%s`, no detail for `%s`"), *TEResultToString(GetResult), *TEResultToString(Result));
+			return;
+		}
+
+		for (int32 Index = 0; Index < Errors->count; ++Index)
+		{
+			const TEError& Error = Errors->errors[Index];
+			const FString Location = Error.location ? FString(UTF8_TO_TCHAR(Error.location)) : FString();
+			const FString Description = Error.description ? FString(UTF8_TO_TCHAR(Error.description)) : FString();
+			const FString Message = Location.IsEmpty() ? Description : FString::Printf(TEXT("%s: %s"), *Location, *Description);
+			if (Error.severity == TESeverityError)
+			{
+				ErrorLog->AddError(Message, FString(), GET_FUNCTION_NAME_CHECKED(FTouchEngine, LogComponentErrors_AnyThread));
+			}
+			else
+			{
+				ErrorLog->AddWarning(Message, FString(), GET_FUNCTION_NAME_CHECKED(FTouchEngine, LogComponentErrors_AnyThread));
+			}
+		}
+	}
+
 	void FTouchEngine::TouchEventCallback_AnyThread(TEInstance* Instance, TEEvent Event, TEResult Result, int64_t StartTimeValue, int32_t StartTimeScale, int64_t EndTimeValue, int32_t EndTimeScale)
 	{
 		// One copy for the whole callback: the game thread can move TouchResources out (DestroyResources_GameThread) meanwhile
@@ -611,6 +648,7 @@ namespace UE::TouchEngine
 					if (Result != TEResultCancelled && Resources.ErrorLog)
 					{
 						Resources.ErrorLog->AddResult(TEXT("The Cook was not successful."), Result, FString(), GET_FUNCTION_NAME_CHECKED(FTouchEngine, TouchEventCallback_AnyThread));
+						LogComponentErrors_AnyThread(Instance, Result);
 					}
 				}
 				
@@ -672,6 +710,7 @@ namespace UE::TouchEngine
 			break;
 		
 		default:
+			LogComponentErrors_AnyThread(Instance, Result);
 			const TESeverity Severity = TEResultGetSeverity(Result);
 			if (Severity == TESeverityError)
 			{
