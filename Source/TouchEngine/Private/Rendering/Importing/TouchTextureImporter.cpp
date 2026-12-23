@@ -186,6 +186,18 @@ namespace UE::TouchEngine
 			return false;
 		}
 		
+		// Held for the whole function, so the texture cannot go into the pool, or be taken out of it for another frame, meanwhile
+		FScopeLock PoolLock(&TexturePoolMutex);
+		
+		// A newer frame may already have replaced the texture and put it in the pool. Its content is intact until it is taken out again.
+		const int32 PoolIndex = TexturePool.IndexOfByPredicate([Texture](const FImportedTexturePoolData& Data) { return Data.UETexture == Texture; });
+		if (PoolIndex != INDEX_NONE)
+		{
+			TexturePool.RemoveAt(PoolIndex);
+			Texture->RemoveFromRoot();
+			return true;
+		}
+		
 		FScopeLock Lock(&LinkDataMutex);
 		for(const TTuple<FName, FTouchTextureLinkData>& Data : LinkData)
 		{
@@ -274,12 +286,6 @@ namespace UE::TouchEngine
 				// 2. We create a destination UTexture RHI if we don't have one already
 				const FTouchCopyTextureArgs CopyArgs { LinkParams, RHICmdList, UEDestinationTextureRHI};
 				ThisPin->CopyNativeToUnreal_RenderThread(PlatformTexture, CopyArgs);
-
-				{
-					FScopeLock Lock(&ThisPin->LinkDataMutex);
-					FTouchTextureLinkData& TextureLinkData = ThisPin->LinkData.FindOrAdd(LinkParams.Identifier);
-					TextureLinkData.UnrealTexture = UEDestinationTexture;
-				}
 			}
 			else
 			{
@@ -302,9 +308,9 @@ namespace UE::TouchEngine
 			const TSharedPtr<FTouchTextureImporter> ThisPin = WeakThis.Pin();
 			if (ThisPin && !ThisPin->TaskSuspender.IsSuspended())
 			{
+				FScopeLock PoolLock(&ThisPin->TexturePoolMutex);
 				if (PreviousTextureToBePooled->IsRooted()) // if the texture is not rooted, we have been asked to remove it from the set, see RemoveUTextureFromPool
 				{
-					FScopeLock PoolLock(&ThisPin->TexturePoolMutex);
 					ThisPin->TexturePool.Add({LinkParams.FrameData.FrameID, PreviousTextureToBePooled});
 				}
 			}
@@ -313,6 +319,12 @@ namespace UE::TouchEngine
 				PreviousTextureToBePooled->RemoveFromRoot();
 			}
 		});
+
+		// Set before the texture is handed out, and not once the render thread has copied it: RemoveUTextureFromPool looks for it here
+		{
+			FScopeLock Lock(&LinkDataMutex);
+			LinkData.FindOrAdd(LinkParams.Identifier).UnrealTexture = UEDestinationTexture;
+		}
 
 		Promise.SetValue( FTouchTextureImportResult::MakeSuccessful(UEDestinationTexture, MoveTemp(PreviousTextureToBePooledPromise)));
 	}

@@ -372,9 +372,9 @@ bool UTouchEngineComponentBase::IsRunning() const
 bool UTouchEngineComponentBase::KeepFrameTexture(UTexture2D* FrameTexture, UTexture2D*& Texture)
 {
 	Texture = nullptr;
-	if (EngineInfo && IsValid(FrameTexture))
+	// Fails when the texture was already reused for a newer frame, or does not come from this component
+	if (EngineInfo && IsValid(FrameTexture) && EngineInfo->Engine->RemoveImportedUTextureFromPool(FrameTexture))
 	{
-		EngineInfo->Engine->RemoveImportedUTextureFromPool(FrameTexture);
 		Texture = FrameTexture;
 		return true;
 	}
