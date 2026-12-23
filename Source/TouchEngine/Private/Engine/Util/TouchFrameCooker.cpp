@@ -213,16 +213,21 @@ namespace UE::TouchEngine
 		return true;
 	}
 
-	bool FTouchFrameCooker::CheckIfCookTimedOut_GameThread(double CookTimeoutInSeconds)
+	bool FTouchFrameCooker::CheckIfCookTimedOut_GameThread(double CookTimeoutInSeconds, double FirstCookTimeoutInSeconds)
 	{
 		int64 FrameID;
 		{
 			FScopeLock Lock(&PendingFrameMutex);
-			if (!InProgressFrameCook || (FDateTime::Now() - InProgressFrameCook->JobStartTime).GetTotalSeconds() < CookTimeoutInSeconds) // we check if the frame Timed-out
+			// Nothing to do without a cook, once TouchEngine has finished it, or if it was already cancelled and TouchEngine is still busy with it
+			if (!InProgressFrameCook || !InProgressCookResult || InProgressCookResult->Result != ECookFrameResult::Count)
 			{
 				return false;
 			}
 			FrameID = InProgressFrameCook->FrameData.FrameID;
+			if (FPlatformTime::Seconds() - InProgressFrameCook->JobStartTime < GetTimeoutOfCook(FrameID, CookTimeoutInSeconds, FirstCookTimeoutInSeconds))
+			{
+				return false;
+			}
 		}
 		// Not under PendingFrameMutex: cancelling calls TouchEngine. CancelCurrentFrame_GameThread checks the frame again.
 		CancelCurrentFrame_GameThread(FrameID, ECookFrameResult::TouchEngineCookTimeout);
@@ -338,7 +343,7 @@ namespace UE::TouchEngine
 		
 		DECLARE_SCOPE_CYCLE_COUNTER(TEXT("  I.B [GT] Cook Frame"), STAT_TE_I_B, STATGROUP_TouchEngine);
 		FPendingFrameCook CookRequest = PendingCookQueue.Pop();
-		CookRequest.JobStartTime = FDateTime::Now(); // The time spent queued behind earlier cooks doesn't count towards the timeout
+		CookRequest.JobStartTime = FPlatformTime::Seconds(); // The time spent queued behind earlier cooks doesn't count towards the timeout
 
 		UE_LOG(LogTouchEngine, Log, TEXT("  --------- [FTouchFrameCooker::ExecuteCurrentCookFrame[%s]] Executing the cook for the frame %lld [Requested during frame %lld, Queue: %d cooks waiting] ---------"),
 		       *GetCurrentThreadStr(), CookRequest.FrameData.FrameID, GetNextFrameID() - 1, PendingCookQueue.Num())
@@ -398,7 +403,7 @@ namespace UE::TouchEngine
 				{
 					return;
 				}
-				This->InProgressFrameCook->JobStartTime = FDateTime::Now();
+				This->InProgressFrameCook->JobStartTime = FPlatformTime::Seconds();
 				This->InProgressFrameCook->bWasJobSentToTouchEngine = true;
 				This->InProgressFrameCook->bIsStartingFrame = true;
 

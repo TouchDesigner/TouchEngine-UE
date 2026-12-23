@@ -436,6 +436,78 @@ UFunction* UTouchBlueprintFunctionLibrary::FindInputGetterByType(const FName InT
 }
 
 
+namespace UE::TouchEngine::Private
+{
+	/**
+	 * Makes Values match the number of values of a number array, which is fixed in TouchDesigner. Only the alpha of a color can be dropped or added.
+	 * @return false if the number of values does not match. OutError then holds the description to log
+	 */
+	template <typename T>
+	static bool MatchNumberOfValues(const FTouchEngineDynamicVariableStruct& DynVar, TArray<T>& Values, FString& OutError)
+	{
+		const int32 NumGiven = Values.Num();
+		if (DynVar.VarIntent == EVarIntent::Color && NumGiven == 4 && DynVar.Count == 3)
+		{
+			Values.SetNum(3);
+		}
+		else if (DynVar.VarIntent == EVarIntent::Color && NumGiven == 3 && DynVar.Count == 4)
+		{
+			Values.Add(static_cast<T>(1));
+		}
+
+		if (Values.Num() != DynVar.Count)
+		{
+			OutError = FString::Printf(TEXT("Input holds %d values, but %d were given."), DynVar.Count, NumGiven);
+			return false;
+		}
+		return true;
+	}
+
+	/** The description to log when a variable is read or written with a type it does not take. Tells what the variable is, and which types to use. */
+	static FString DescribeTypeMismatch(const FTouchEngineDynamicVariableStruct& DynVar)
+	{
+		const bool bIsOutput = DynVar.VarScope == EVarScope::Output;
+		const bool bIsParameter = DynVar.VarScope == EVarScope::Parameter;
+		FString Description;
+		switch (DynVar.VarType)
+		{
+		case EVarType::Bool:
+			Description = TEXT("a toggle or a pulse: use a boolean");
+			break;
+		case EVarType::Int:
+			Description = DynVar.bIsArray
+				? FString::Printf(TEXT("a group of %d integers: use an integer array"), DynVar.Count)
+				: FString(TEXT("an integer or a menu: use an integer, a byte or an enum"));
+			break;
+		case EVarType::Float:
+		case EVarType::Double:
+			Description = DynVar.bIsArray
+				? FString::Printf(TEXT("a group of %d floats: use a float array, or a vector or color with as many values"), DynVar.Count)
+				: FString(TEXT("a float: use a float"));
+			break;
+		case EVarType::String:
+			if (DynVar.bIsArray)
+			{
+				Description = bIsOutput ? TEXT("a DAT: use a TouchEngine DAT") : TEXT("a DAT: use a string array, or a string to set a single cell");
+			}
+			else
+			{
+				Description = TEXT("a string: use a string, a name or a text");
+			}
+			break;
+		case EVarType::CHOP:
+			Description = bIsOutput ? TEXT("a CHOP: use a TouchEngine CHOP") : TEXT("a CHOP: use a TouchEngine CHOP, a TouchEngine CHOP Channel or a float array");
+			break;
+		case EVarType::Texture:
+			Description = TEXT("a TOP: use a texture");
+			break;
+		default:
+			Description = TEXT("of a type that cannot be read or written");
+		}
+		return FString::Printf(TEXT("This %s is %s."), bIsOutput ? TEXT("output") : bIsParameter ? TEXT("parameter") : TEXT("input"), *Description);
+	}
+}
+
 bool UTouchBlueprintFunctionLibrary::SetFloatByName(UTouchEngineComponentBase* Target, const FString VarName, const float Value, const FString Prefix)
 {
 	FTouchEngineDynamicVariableStruct* DynVar = TryGetDynamicVariable(Target, VarName, Prefix);
@@ -461,7 +533,7 @@ bool UTouchBlueprintFunctionLibrary::SetFloatByName(UTouchEngineComponentBase* T
 			return true;
 		}
 		LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetFloatByName), TEXT("Input is not a float property."));
+			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetFloatByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 	}
 	return false;
 }
@@ -475,7 +547,15 @@ bool UTouchBlueprintFunctionLibrary::SetFloatArrayByName(UTouchEngineComponentBa
 		{
 			if (DynVar->bIsArray)
 			{
-				DynVar->SetValue(Value);
+				TArray<float> Values = Value;
+				FString Error;
+				if (!UE::TouchEngine::Private::MatchNumberOfValues(*DynVar, Values, Error))
+				{
+					LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
+						GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetFloatArrayByName), Error);
+					return false;
+				}
+				DynVar->SetValue(Values);
 				DynVar->SetFrameLastUpdatedFromNextCookFrame(Target->EngineInfo);
 				return true;
 			}
@@ -483,11 +563,12 @@ bool UTouchBlueprintFunctionLibrary::SetFloatArrayByName(UTouchEngineComponentBa
 		else if (DynVar->VarType == EVarType::CHOP)
 		{
 			DynVar->SetValue(Value);
+			DynVar->bSendEmptyValue = true;
 			DynVar->SetFrameLastUpdatedFromNextCookFrame(Target->EngineInfo);
 			return true;
 		}
 		LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetFloatArrayByName), TEXT("Input is not a float array or CHOP property."));
+			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetFloatArrayByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 	}
 	return false;
 }
@@ -511,7 +592,7 @@ bool UTouchBlueprintFunctionLibrary::SetIntByName(UTouchEngineComponentBase* Tar
 			return true;
 		}
 		LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetIntByName), TEXT("Input is not an integer property."));
+			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetIntByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 	}
 	return false;
 }
@@ -529,12 +610,20 @@ bool UTouchBlueprintFunctionLibrary::SetIntArrayByName(UTouchEngineComponentBase
 	{
 		if (DynVar->VarType == EVarType::Int && DynVar->bIsArray)
 		{
-			DynVar->SetValue(Value);
+			TArray<int> Values = Value;
+			FString Error;
+			if (!UE::TouchEngine::Private::MatchNumberOfValues(*DynVar, Values, Error))
+			{
+				LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
+					GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetIntArrayByName), Error);
+				return false;
+			}
+			DynVar->SetValue(Values);
 			DynVar->SetFrameLastUpdatedFromNextCookFrame(Target->EngineInfo);
 			return true;
 		}
 		LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetIntArrayByName), TEXT("Input is not an integer array property."));
+			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetIntArrayByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 	}
 	return false;
 }
@@ -551,7 +640,7 @@ bool UTouchBlueprintFunctionLibrary::SetBoolByName(UTouchEngineComponentBase* Ta
 			return true;
 		}
 		LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetBoolByName), TEXT("Input is not an boolean property."));
+			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetBoolByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 	}
 	return false;
 }
@@ -573,7 +662,7 @@ bool UTouchBlueprintFunctionLibrary::SetTextureByName(UTouchEngineComponentBase*
 			return true;
 		}
 		LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetTextureByName), TEXT("Input is not a texture property."));
+			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetTextureByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 	}
 	return false;
 }
@@ -610,7 +699,7 @@ bool UTouchBlueprintFunctionLibrary::SetStringByName(UTouchEngineComponentBase* 
 			return true;
 		}
 		LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetStringByName), TEXT("Input is not a string property."));
+			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetStringByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 	}
 	return false;
 }
@@ -624,11 +713,12 @@ bool UTouchBlueprintFunctionLibrary::SetStringArrayByName(UTouchEngineComponentB
 		if (DynVar->VarType == EVarType::String && DynVar->bIsArray)
 		{
 			DynVar->SetValueAsDAT(Value, Value.Num(), 1);
+			DynVar->bSendEmptyValue = true;
 			DynVar->SetFrameLastUpdatedFromNextCookFrame(Target->EngineInfo);
 			return true;
 		}
 		LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetStringArrayByName), TEXT("Input is not a DAT (string array) property."));
+			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetStringArrayByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 	}
 	return false;
 }
@@ -645,16 +735,26 @@ bool UTouchBlueprintFunctionLibrary::SetColorByName(UTouchEngineComponentBase* T
 	{
 		if ((DynVar->VarType == EVarType::Double || DynVar->VarType == EVarType::Float) && DynVar->bIsArray)
 		{
-			if (DynVar->VarIntent != EVarIntent::Color)
+			// The intent does not have to be a color: any parameter with 3 or 4 values can be set with one
+			const FLinearColor LinearColor = Value.ReinterpretAsLinear();
+			TArray<float> Values{LinearColor.R, LinearColor.G, LinearColor.B, LinearColor.A};
+			if (DynVar->Count == 3)
 			{
-				// todo: intent is not color, should log warning but not stop setting since you can set a vector of size 4 with a color
+				Values.SetNum(3); // Without the alpha
 			}
-			DynVar->SetValue(Value);
+			FString Error;
+			if (!UE::TouchEngine::Private::MatchNumberOfValues(*DynVar, Values, Error))
+			{
+				LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
+					GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetColorByName), Error);
+				return false;
+			}
+			DynVar->SetValue(Values);
 			DynVar->SetFrameLastUpdatedFromNextCookFrame(Target->EngineInfo);
 			return true;
 		}
 		LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetColorByName), TEXT("Input is not a color property."));
+			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetColorByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 	}
 	return false;
 }
@@ -666,16 +766,26 @@ bool UTouchBlueprintFunctionLibrary::SetLinearColorByName(UTouchEngineComponentB
 	{
 		if ((DynVar->VarType == EVarType::Double || DynVar->VarType == EVarType::Float) && DynVar->bIsArray)
 		{
-			if (DynVar->VarIntent != EVarIntent::Color)
+			// The intent does not have to be a color: any parameter with 3 or 4 values can be set with one
+			const FLinearColor LinearColor = Value;
+			TArray<float> Values{LinearColor.R, LinearColor.G, LinearColor.B, LinearColor.A};
+			if (DynVar->Count == 3)
 			{
-				// todo: intent is not color, should log warning but not stop setting since you can set a vector of size 4 with a color
+				Values.SetNum(3); // Without the alpha
 			}
-			DynVar->SetValue(Value);
+			FString Error;
+			if (!UE::TouchEngine::Private::MatchNumberOfValues(*DynVar, Values, Error))
+			{
+				LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
+					GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetLinearColorByName), Error);
+				return false;
+			}
+			DynVar->SetValue(Values);
 			DynVar->SetFrameLastUpdatedFromNextCookFrame(Target->EngineInfo);
 			return true;
 		}
 		LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetLinearColorByName), TEXT("Input is not a color property."));
+			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetLinearColorByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 	}
 	return false;
 }
@@ -687,17 +797,20 @@ bool UTouchBlueprintFunctionLibrary::SetVectorByName(UTouchEngineComponentBase* 
 	{
 		if (DynVar->VarType == EVarType::Double && DynVar->bIsArray)
 		{
-			if (DynVar->VarIntent != EVarIntent::UVW)
+			TArray<double> Buffer{Value.X, Value.Y, Value.Z};
+			FString Error;
+			if (!UE::TouchEngine::Private::MatchNumberOfValues(*DynVar, Buffer, Error))
 			{
-				// intent is not uvw, maybe should log warning
+				LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
+					GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetVectorByName), Error);
+				return false;
 			}
-			const TArray<double> Buffer{Value.X, Value.Y, Value.Z};
 			DynVar->SetValue(Buffer);
 			DynVar->SetFrameLastUpdatedFromNextCookFrame(Target->EngineInfo);
 			return true;
 		}
 		LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetVectorByName), TEXT("Input is not a double array property."));
+			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetVectorByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 	}
 	return false;
 }
@@ -709,13 +822,20 @@ bool UTouchBlueprintFunctionLibrary::SetVector2DByName(UTouchEngineComponentBase
 	{
 		if (DynVar->VarType == EVarType::Double && DynVar->bIsArray)
 		{
-			const TArray<double> Buffer{Value.X, Value.Y};
+			TArray<double> Buffer{Value.X, Value.Y};
+			FString Error;
+			if (!UE::TouchEngine::Private::MatchNumberOfValues(*DynVar, Buffer, Error))
+			{
+				LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
+					GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetVector2DByName), Error);
+				return false;
+			}
 			DynVar->SetValue(Buffer);
 			DynVar->SetFrameLastUpdatedFromNextCookFrame(Target->EngineInfo);
 			return true;
 		}
 		LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetVector2DByName), TEXT("Input is not a double array property."));
+			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetVector2DByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 	}
 	return false;
 }
@@ -727,13 +847,20 @@ bool UTouchBlueprintFunctionLibrary::SetVector4ByName(UTouchEngineComponentBase*
 	{
 		if (DynVar->VarType == EVarType::Double && DynVar->bIsArray)
 		{
-			const TArray<double> Buffer{Value.X, Value.Y, Value.Z, Value.W};
+			TArray<double> Buffer{Value.X, Value.Y, Value.Z, Value.W};
+			FString Error;
+			if (!UE::TouchEngine::Private::MatchNumberOfValues(*DynVar, Buffer, Error))
+			{
+				LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
+					GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetVector4ByName), Error);
+				return false;
+			}
 			DynVar->SetValue(Buffer);
 			DynVar->SetFrameLastUpdatedFromNextCookFrame(Target->EngineInfo);
 			return true;
 		}
 		LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetVector4ByName), TEXT("Input is not a vector 4 property."));
+			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetVector4ByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 	}
 	return false;
 }
@@ -757,11 +884,12 @@ bool UTouchBlueprintFunctionLibrary::SetChopByName(UTouchEngineComponentBase* Ta
 				return false;
 			}
 			DynVar->SetValue(Value);
+			DynVar->bSendEmptyValue = true;
 			DynVar->SetFrameLastUpdatedFromNextCookFrame(Target->EngineInfo);
 			return true;
 		}
 		LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetChopByName), TEXT("Input is not a CHOP property."));
+			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, SetChopByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 	}
 	return false;
 }
@@ -794,8 +922,8 @@ bool UTouchBlueprintFunctionLibrary::GetTextureByName(UTouchEngineComponentBase*
 		}
 		else
 		{
-			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetTextureByName), TEXT("Output is not a texture property."));
+			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Prefix + VarName,
+				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetTextureByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 		}
 	}
 	return false;
@@ -830,11 +958,17 @@ bool UTouchBlueprintFunctionLibrary::GetStringArrayByName(UTouchEngineComponentB
 				Value = DynVar->GetValueAsDAT();
 				return IsValid(Value);
 			}
+			if (FrameLastUpdated > 0 && DynVar->IsOutputVariable())
+			{
+				// A DAT without cells is stored as no value. It was still received, so it is not the same as an output that has no value yet
+				Value = NewObject<UTouchEngineDAT>();
+				return true;
+			}
 		}
 		else
 		{
-			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetStringArrayByName), TEXT("Output is not a DAT property."));
+			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Prefix + VarName,
+				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetStringArrayByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 		}
 	}
 	return false;
@@ -863,8 +997,8 @@ bool UTouchBlueprintFunctionLibrary::GetFloatArrayByName(UTouchEngineComponentBa
 		}
 		else
 		{
-			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetFloatArrayByName), TEXT("Output is not a double array property."));
+			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Prefix + VarName,
+				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetFloatArrayByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 		}
 	}
 	return false;
@@ -889,8 +1023,8 @@ bool UTouchBlueprintFunctionLibrary::GetStringByName(UTouchEngineComponentBase* 
 		}
 		else
 		{
-			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetStringByName), TEXT("Output is not a string property."));
+			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Prefix + VarName,
+				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetStringByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 		}
 	}
 	return false;
@@ -951,8 +1085,8 @@ bool UTouchBlueprintFunctionLibrary::GetCHOPByName(UTouchEngineComponentBase* Ta
 		}
 		else
 		{
-			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetCHOPByName), TEXT("Output is not a CHOP property."));
+			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Prefix + VarName,
+				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetCHOPByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 		}
 	}
 	return false;
@@ -978,8 +1112,8 @@ bool UTouchBlueprintFunctionLibrary::GetFloatInputLatestByName(UTouchEngineCompo
 		}
 		else
 		{
-			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetFloatInputLatestByName), TEXT("Input is not a float property."));
+			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Prefix + VarName,
+				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetFloatInputLatestByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 		}
 	}
 	return false;
@@ -1014,8 +1148,8 @@ bool UTouchBlueprintFunctionLibrary::GetFloatArrayInputLatestByName(UTouchEngine
 		}
 		else
 		{
-			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetFloatArrayInputLatestByName), TEXT("Input is not a float array property."));
+			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Prefix + VarName,
+				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetFloatArrayInputLatestByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 		}
 	}
 	return false;
@@ -1040,8 +1174,8 @@ bool UTouchBlueprintFunctionLibrary::GetDoubleArrayInputLatestByName(UTouchEngin
 		}
 		else
 		{
-			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetDoubleArrayInputLatestByName), TEXT("Input is not a double array property."));
+			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Prefix + VarName,
+				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetDoubleArrayInputLatestByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 		}
 	}
 	return false;
@@ -1066,8 +1200,8 @@ bool UTouchBlueprintFunctionLibrary::GetIntInputLatestByName(UTouchEngineCompone
 		}
 		else
 		{
-			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetIntInputLatestByName), TEXT("Input is not an integer property."));
+			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Prefix + VarName,
+				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetIntInputLatestByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 		}
 	}
 	return false;
@@ -1105,8 +1239,8 @@ bool UTouchBlueprintFunctionLibrary::GetIntArrayInputLatestByName(UTouchEngineCo
 		}
 		else
 		{
-			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetIntArrayInputLatestByName), TEXT("Input is not an integer array property."));
+			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Prefix + VarName,
+				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetIntArrayInputLatestByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 		}
 	}
 	return false;
@@ -1131,8 +1265,8 @@ bool UTouchBlueprintFunctionLibrary::GetBoolInputLatestByName(UTouchEngineCompon
 		}
 		else
 		{
-			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-	GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetBoolInputLatestByName), TEXT("Input is not a boolean property."));
+			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Prefix + VarName,
+	GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetBoolInputLatestByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 		}
 	}
 	return false;
@@ -1170,8 +1304,8 @@ bool UTouchBlueprintFunctionLibrary::GetTextureInputLatestByName(UTouchEngineCom
 		}
 		else
 		{
-			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetTextureInputLatestByName), TEXT("Input is not a texture property."));
+			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Prefix + VarName,
+				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetTextureInputLatestByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 		}
 	}
 	return false;
@@ -1192,7 +1326,7 @@ bool UTouchBlueprintFunctionLibrary::GetTexture2DInputLatestByName(UTouchEngineC
 
 bool UTouchBlueprintFunctionLibrary::GetClassInputLatestByName(UTouchEngineComponentBase* Target, const FString VarName, class UClass*& Value, int64& FrameLastUpdated, FString Prefix)
 {
-	LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
+	LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Prefix + VarName,
 		GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetClassInputLatestByName), TEXT("Input type is not supported."));
 	return false;
 }
@@ -1229,9 +1363,9 @@ bool UTouchBlueprintFunctionLibrary::GetStringInputLatestByName(UTouchEngineComp
 		}
 		else
 		{
-			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
+			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Prefix + VarName,
 				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetStringInputLatestByName),
-				DynVar->VarType == EVarType::String ? TEXT("Input is a DAT. Get it as a string array instead.") : TEXT("Input is not a string property."));
+				UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 		}
 	}
 	return false;
@@ -1257,8 +1391,8 @@ bool UTouchBlueprintFunctionLibrary::GetStringArrayInputLatestByName(UTouchEngin
 		}
 		else
 		{
-			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetStringArrayInputLatestByName), TEXT("Input is not a DAT (string array) property."));
+			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Prefix + VarName,
+				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetStringArrayInputLatestByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 		}
 	}
 	return false;
@@ -1296,8 +1430,8 @@ bool UTouchBlueprintFunctionLibrary::GetColorInputLatestByName(UTouchEngineCompo
 		}
 		else
 		{
-			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetColorInputLatestByName), TEXT("Input is not a double array property."));
+			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Prefix + VarName,
+				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetColorInputLatestByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 		}
 	}
 	return false;
@@ -1322,8 +1456,8 @@ bool UTouchBlueprintFunctionLibrary::GetLinearColorInputLatestByName(UTouchEngin
 		}
 		else
 		{
-			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetLinearColorInputLatestByName), TEXT("Input is not a double array property."));
+			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Prefix + VarName,
+				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetLinearColorInputLatestByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 		}
 	}
 	return false;
@@ -1339,8 +1473,8 @@ bool UTouchBlueprintFunctionLibrary::GetVectorInputLatestByName(UTouchEngineComp
 			Value = {DoubleArray[0], DoubleArray[1], DoubleArray[2]};
 			return true;
 		}
-		LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetVectorInputLatestByName), TEXT("Input is not a FVector property."));
+		LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Prefix + VarName,
+			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetVectorInputLatestByName), TEXT("The parameter does not have 3 values."));
 	}
 	
 	Value = {};
@@ -1357,8 +1491,8 @@ bool UTouchBlueprintFunctionLibrary::GetVector4InputLatestByName(UTouchEngineCom
 			Value = FVector4{DoubleArray[0], DoubleArray[1], DoubleArray[2], DoubleArray[3]};
 			return true;
 		}
-		LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetVector4InputLatestByName), TEXT("Input is not a FVector4 property."));
+		LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Prefix + VarName,
+			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetVector4InputLatestByName), TEXT("The parameter does not have 4 values."));
 	}
 	
 	Value = FVector4{};
@@ -1375,8 +1509,8 @@ bool UTouchBlueprintFunctionLibrary::GetVector2DInputLatestByName(UTouchEngineCo
 			Value = {DoubleArray[0], DoubleArray[1]};
 			return true;
 		}
-		LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetVector2DInputLatestByName), TEXT("Input is not a FVector2D property."));
+		LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Prefix + VarName,
+			GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetVector2DInputLatestByName), TEXT("The parameter does not have 2 values."));
 	}
 	
 	Value = {};
@@ -1409,8 +1543,8 @@ bool UTouchBlueprintFunctionLibrary::GetCHOPInputLatestByName(UTouchEngineCompon
 		}
 		else
 		{
-			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Prefix + VarName,
-				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetCHOPInputLatestByName), TEXT("Input is not a CHOP property."));
+			LogTouchEngineError(Target, UE::TouchEngine::FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Prefix + VarName,
+				GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, GetCHOPInputLatestByName), UE::TouchEngine::Private::DescribeTypeMismatch(*DynVar));
 		}
 	}
 	return false;
@@ -1468,9 +1602,6 @@ bool UTouchBlueprintFunctionLibrary::RefreshTextureSampler(UTexture* Texture)
 			AddressW,
 			MipBias
 		);
-		// -- We do not have access to FTexture::GetOrCreateSamplerState or GTextureSamplerStateCache, so we go straight to the RHI function
-		Resource->SamplerStateRHI = RHICreateSamplerState(SamplerStateInitializer); // GetOrCreateSamplerState(SamplerStateInitializer);
-	
 		// Create a custom sampler state for using this texture in a deferred pass, where ddx / ddy are discontinuous
 		const FSamplerStateInitializerRHI DeferredPassSamplerStateInitializer
 		(
@@ -1486,8 +1617,13 @@ bool UTouchBlueprintFunctionLibrary::RefreshTextureSampler(UTexture* Texture)
 			// This has the side effect that it increases minification aliasing on light functions
 			2
 		);
-		// -- We do not have access to FTexture::GetOrCreateSamplerState or GTextureSamplerStateCache, so we go straight to the RHI function
-		Resource->DeferredPassSamplerStateRHI = RHICreateSamplerState(DeferredPassSamplerStateInitializer); // GetOrCreateSamplerState(DeferredPassSamplerStateInitializer);
+		// The render thread reads these samplers, so it must be the one to replace them. The resource is only deleted by a later render command.
+		ENQUEUE_RENDER_COMMAND(TouchEngineRefreshTextureSampler)([Resource, SamplerStateInitializer, DeferredPassSamplerStateInitializer](FRHICommandListImmediate& RHICmdList)
+		{
+			// -- We do not have access to FTexture::GetOrCreateSamplerState or GTextureSamplerStateCache, so we go straight to the RHI function
+			Resource->SamplerStateRHI = RHICreateSamplerState(SamplerStateInitializer);
+			Resource->DeferredPassSamplerStateRHI = RHICreateSamplerState(DeferredPassSamplerStateInitializer);
+		});
 		
 		return true;
 	}
@@ -1551,7 +1687,15 @@ FTouchEngineDynamicVariableStruct* UTouchBlueprintFunctionLibrary::TryGetDynamic
 	FString VarNameWithPrefix = VarName;
 	if (VarName.StartsWith("p/") || VarName.StartsWith("i/") || VarName.StartsWith("o/"))
 	{
-		// Legacy names. The user was previously required to explicitly supply the prefix in Blueprint
+		// Legacy names. The user was previously required to explicitly supply the prefix in Blueprint. The nodes report it at compile time, but
+		// only for a name typed in the node.
+		if (Target->EngineInfo)
+		{
+			const TCHAR* Kind = VarName.StartsWith("p/") ? TEXT("Parameter") : VarName.StartsWith("i/") ? TEXT("Input") : TEXT("Output");
+			Target->EngineInfo->LogTouchEngineWarning(
+				FString::Printf(TEXT("Names that start with '%s' are deprecated. Use the TouchEngine %s nodes with the name '%s' instead."), *VarName.Left(2), Kind, *VarName.RightChop(2)),
+				VarName, GET_FUNCTION_NAME_CHECKED(UTouchBlueprintFunctionLibrary, TryGetDynamicVariable));
+		}
 	}
 	else
 	{

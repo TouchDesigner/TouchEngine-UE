@@ -17,9 +17,7 @@
 #include "CoreMinimal.h"
 #include "TouchEngineIntVector4.generated.h"
 
-/**
- *
- */
+/** The value of a parameter that holds four integers, for the Details panel: the engine has no widget for a FIntVector4 */
 USTRUCT()
 struct TOUCHENGINE_API FTouchEngineIntVector4
 {
@@ -30,12 +28,16 @@ public:
 	FTouchEngineIntVector4(const FIntVector4& InVector4);
 	FTouchEngineIntVector4(int32 InX, int32 InY, int32 InZ, int32 InW);
 
+	/** The first value */
 	UPROPERTY(EditAnywhere, Category = "Values")
 	int32 X = 0;
+	/** The second value */
 	UPROPERTY(EditAnywhere, Category = "Values")
 	int32 Y = 0;
+	/** The third value */
 	UPROPERTY(EditAnywhere, Category = "Values")
 	int32 Z = 0;
+	/** The fourth value */
 	UPROPERTY(EditAnywhere, Category = "Values")
 	int32 W = 0;
 

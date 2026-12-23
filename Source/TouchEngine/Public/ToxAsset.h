@@ -27,7 +27,8 @@ DECLARE_MULTICAST_DELEGATE_TwoParams(FOnToxLoadedThroughSubsystem_Native, class 
 #endif
 
 /**
- *
+ * Points to a tox file: a component saved from TouchDesigner, which a TouchEngine Component loads and runs.
+ * The asset only holds the path of the file, so the file has to stay next to it, in the Content folder of the project, to be packaged.
  */
 UCLASS(BlueprintType, hidecategories = (Object))
 class TOUCHENGINE_API UToxAsset : public UObject
@@ -38,20 +39,25 @@ public:
 	bool IsRelativePath() const;
 	/** @return Whether the .tox file is inside the project's Content folder. Files outside it are not packaged. */
 	bool IsInContentFolder() const;
+	/** @return The full path of the tox file */
 	UFUNCTION(BlueprintGetter, BlueprintPure, Category = ImportSettings)
 	FString GetAbsoluteFilePath() const;
+	/** @return The path of the tox file, relative to the Content folder of the project */
 	UFUNCTION(BlueprintGetter, BlueprintPure, Category = ImportSettings)
 	FString GetRelativeFilePath() const;
 
+	/**
+	 * Sets the tox file.
+	 * @param InPath The full path of the file, or its path relative to the Content folder of the project
+	 */
 	UFUNCTION(BlueprintSetter, Category = ImportSettings)
 	void SetFilePath(FString InPath);
 
 private:
-	/*
-	 * File path to the tox file.
-	* This is relative to the project's Content folder for Tox files located within it
-	* For external Tox files (located outside the Content folder) this is an absolute path.
-	*/
+	/**
+	 * The path of the tox file: relative to the Content folder of the project when the file is inside it, and a full path otherwise.
+	 * Files outside of the Content folder are not packaged.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintGetter=GetRelativeFilePath, BlueprintSetter=SetFilePath, Category = ImportSettings)
 	FString FilePath;
 	

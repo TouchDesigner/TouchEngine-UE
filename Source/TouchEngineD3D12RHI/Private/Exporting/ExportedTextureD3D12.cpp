@@ -127,6 +127,13 @@ namespace UE::TouchEngine::D3DX12
 	{
 		DECLARE_SCOPE_CYCLE_COUNTER(TEXT("      I.B.1.s [GT] Cook Frame - D3D12::ShareTexture"), STAT_TE_I_B_1_s_D3D, STATGROUP_TouchEngine);
 
+		if (GetTouchRepresentation_RenderThread())
+		{
+			// Already shared: the shared resource never changes, and TouchEngine recommends to keep the TETexture for as long as the resource is
+			// reused, as it keeps its own objects for it. The new content is announced by TEInstanceAddTextureTransfer and TEInstanceLinkSetTextureValue.
+			return true;
+		}
+
 		/** Used to handle the ID of the resource */
 		const FGuid ResourceId = FGuid::NewGuid();
 		const FString ResourceIdString = ResourceId.ToString(EGuidFormats::DigitsWithHyphensInBraces);

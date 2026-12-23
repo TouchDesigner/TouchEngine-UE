@@ -14,19 +14,6 @@ public class TouchEngineEditor : ModuleRules
     {
         PCHUsage = ModuleRules.PCHUsageMode.UseExplicitOrSharedPCHs;
 
-        PublicIncludePaths.AddRange(
-            new string[] {
-				// ... add public include paths required here ...
-			}
-            );
-
-        PublicIncludePaths.Add(EngineDirectory + "/Source/Runtime/D3D12RHI/Public/");
-
-        PrivateIncludePaths.AddRange(
-            new string[] {
-                EngineDirectory + "/Source/Runtime/D3D12RHI/Private/",
-                EngineDirectory + "/Source/Runtime/D3D12RHI/Private/Windows/"
-            });
         PrivateIncludePaths.AddRange(new string[]
         {
             Path.Combine(ModuleDirectory, "Private", "Customization"),
@@ -64,6 +51,7 @@ public class TouchEngineEditor : ModuleRules
                 "EditorStyle",
                 "ContentBrowser",
                 "BlueprintGraph",
+                "BlueprintEditorLibrary", // for the tests
                 "ClassViewer",
                 "MessageLog",
                 "Kismet",
@@ -85,7 +73,5 @@ public class TouchEngineEditor : ModuleRules
 			}
         );
 
-        AddEngineThirdPartyPrivateStaticDependencies(Target, "DX12");
-        AddEngineThirdPartyPrivateStaticDependencies(Target, "NVAftermath");
     }
 }

@@ -20,6 +20,10 @@
 
 class UTouchEngineComponentBase;
 
+/**
+ * An actor with a TouchEngine Component.
+ * To use it, create a Blueprint of this class, set the Tox Asset of its TouchEngine Component, and place the Blueprint in a level.
+ */
 UCLASS(Abstract, Blueprintable)
 class TOUCHENGINE_API ATouchEngineActor : public AActor
 {
@@ -28,11 +32,13 @@ public:
 	
 	ATouchEngineActor();
 
+	/** @return The TouchEngine Component of this actor, which the other TouchEngine nodes take as their target */
 	UFUNCTION(BlueprintCallable, Category = "TouchEngine|Properties", meta = (DisplayName = "Get TouchEngine Component"))
 	UTouchEngineComponentBase* GetTouchEngineComponent() const { return TouchEngineComponent; }
 
 private:
 	
+	/** The component that runs the tox file */
 	UPROPERTY(BlueprintReadOnly, VisibleAnywhere, Category = Components, meta = (AllowPrivateAccess = "true", DisplayName = "TouchEngine Component"))
 	TObjectPtr<UTouchEngineComponentBase> TouchEngineComponent;
 };

@@ -21,13 +21,16 @@
 
 class UTexture2D;
 
+/** One channel of a CHOP: a name and a list of samples */
 USTRUCT(BlueprintType, DisplayName = "TouchEngine CHOP Channel")
 struct TOUCHENGINE_API FTouchEngineCHOPChannel
 {
 	GENERATED_BODY()
 
+	/** The samples of the channel. All the channels of a CHOP must have the same number of samples. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TouchEngine")
 	TArray<float> Values;
+	/** The name of the channel */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TouchEngine")
 	FString Name;
 
@@ -37,11 +40,16 @@ struct TOUCHENGINE_API FTouchEngineCHOPChannel
 	bool operator!=(const FTouchEngineCHOPChannel& Other) const;
 };
 
+/**
+ * The value of a CHOP input or output: a list of channels that all have the same number of samples.
+ * Read one with Get TouchEngine Output, and send one with Set TouchEngine Input.
+ */
 USTRUCT(BlueprintType, DisplayName = "TouchEngine CHOP")
 struct TOUCHENGINE_API FTouchEngineCHOP
 {
 	GENERATED_BODY()
 
+	/** The channels, in the order they have in TouchDesigner */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TouchEngine")
 	TArray<FTouchEngineCHOPChannel> Channels;
 
@@ -79,11 +87,13 @@ struct TOUCHENGINE_API FTouchEngineCHOP
 	bool Serialize(FArchive& Ar);
 };
 
-USTRUCT(BlueprintType, DisplayName = "TouchEngine DAT Channel")
+/** One row or one column of a TouchEngine DAT Data */
+USTRUCT(BlueprintType, DisplayName = "TouchEngine DAT Line")
 struct TOUCHENGINE_API FTouchEngineDATLine
 {
 	GENERATED_BODY()
 
+	/** The cells of the row or column */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TouchEngine")
 	TArray<FString> LineData;
 
@@ -93,20 +103,17 @@ struct TOUCHENGINE_API FTouchEngineDATLine
 	bool operator!=(const FTouchEngineDATLine& Other) const;
 };
 
-USTRUCT(BlueprintType, DisplayName = "TouchEngine DAT")
+/** A table of text. The TouchEngine nodes do not use it: Get TouchEngine Output returns a DAT as a TouchEngine DAT object, and Set TouchEngine Input takes a string or a string array. */
+USTRUCT(BlueprintType, DisplayName = "TouchEngine DAT Data")
 struct TOUCHENGINE_API FTouchEngineDATData
 {
 	GENERATED_BODY()
 
-	/**
-	 * if bIsRowMajor is true, Data is an array of Rows, otherwise Data is an Array of Columns
-	 */
+	/** If true, Data is an array of rows. Otherwise, it is an array of columns. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TouchEngine")
 	bool bIsRowMajor = false;
 
-	/**
-	 * if bIsRowMajor is true, Data is an array of Rows, otherwise Data is an Array of Columns
-	 */
+	/** The rows or the columns of the table, depending on Is Row Major */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "TouchEngine")
 	TArray<FTouchEngineDATLine> Data;
 

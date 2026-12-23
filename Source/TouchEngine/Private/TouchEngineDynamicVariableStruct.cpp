@@ -123,26 +123,55 @@ void FTouchEngineDynamicVariableContainer::EnsureMetadataIsSet(const TArray<FTou
 	{
 		for (FTouchEngineDynamicVariableStruct& DynVar : DynVars)
 		{
-			for (const FTouchEngineDynamicVariableStruct& Loaded : LoadedVars)
+			// By identifier first: the blocks of a sequence have no name, so they all have the same VarName
+			auto IsSameVariable = [&DynVar](const FTouchEngineDynamicVariableStruct& Loaded)
 			{
-				if (DynVar.VarName == Loaded.VarName && DynVar.VarType == Loaded.VarType && DynVar.bIsArray == Loaded.bIsArray)
-				{
-					DynVar.VarScope = Loaded.VarScope;
-					DynVar.ParentIdentifier = Loaded.ParentIdentifier;
-					DynVar.ClampMin = Loaded.ClampMin;
-					DynVar.ClampMax = Loaded.ClampMax;
-					DynVar.UIMin = Loaded.UIMin;
-					DynVar.UIMax = Loaded.UIMax;
-					DynVar.DefaultValue = Loaded.DefaultValue;
-					DynVar.DropDownData = Loaded.DropDownData;
-					break;
-				}
+				return DynVar.VarName == Loaded.VarName && DynVar.VarType == Loaded.VarType && DynVar.bIsArray == Loaded.bIsArray;
+			};
+			const FTouchEngineDynamicVariableStruct* Loaded = LoadedVars.FindByPredicate([&DynVar, &IsSameVariable](const FTouchEngineDynamicVariableStruct& Candidate)
+			{
+				return DynVar.VarIdentifier == Candidate.VarIdentifier && IsSameVariable(Candidate);
+			});
+			if (!Loaded)
+			{
+				Loaded = LoadedVars.FindByPredicate(IsSameVariable);
+			}
+			if (Loaded)
+			{
+				DynVar.VarScope = Loaded->VarScope;
+				DynVar.ParentIdentifier = Loaded->ParentIdentifier;
+				DynVar.ClampMin = Loaded->ClampMin;
+				DynVar.ClampMax = Loaded->ClampMax;
+				DynVar.UIMin = Loaded->UIMin;
+				DynVar.UIMax = Loaded->UIMax;
+				DynVar.DefaultValue = Loaded->DefaultValue;
+				DynVar.DropDownData = Loaded->DropDownData;
 			}
 		}
 	};
 
 	RestoreMetadata(DynVars_Input, VariablesIn);
 	RestoreMetadata(DynVars_Output, VariablesOut);
+}
+
+bool FTouchEngineDynamicVariableContainer::HasSameVariables(const TArray<FTouchEngineDynamicVariableStruct>& VariablesIn, const TArray<FTouchEngineDynamicVariableStruct>& VariablesOut) const
+{
+	auto AreSame = [](const TArray<FTouchEngineDynamicVariableStruct>& DynVars, const TArray<FTouchEngineDynamicVariableStruct>& LoadedVars)
+	{
+		if (DynVars.Num() != LoadedVars.Num())
+		{
+			return false;
+		}
+		for (int32 i = 0; i < DynVars.Num(); ++i)
+		{
+			if (DynVars[i].VarIdentifier != LoadedVars[i].VarIdentifier || !UE::TouchEngine::Private::CanKeepValue(DynVars[i], LoadedVars[i]))
+			{
+				return false;
+			}
+		}
+		return true;
+	};
+	return AreSame(DynVars_Input, VariablesIn) && AreSame(DynVars_Output, VariablesOut);
 }
 
 bool FTouchEngineDynamicVariableContainer::Identical(const FTouchEngineDynamicVariableContainer* Other, uint32 PortFlags) const
@@ -327,6 +356,7 @@ void FTouchEngineDynamicVariableStruct::Copy(const FTouchEngineDynamicVariableSt
 	Size = Other->Size;
 	bIsArray = Other->bIsArray;
 	bNeedBoolReset = Other->bNeedBoolReset;
+	bSendEmptyValue = Other->bSendEmptyValue;
 
 	ClampMin = Other->ClampMin;
 	ClampMax = Other->ClampMax;
@@ -1323,6 +1353,7 @@ void FTouchEngineDynamicVariableStruct::SetValue(const FTouchEngineDynamicVariab
 			Count = Other->Count;
 			Size = Other->Size;
 		}
+		bSendEmptyValue = Other->bSendEmptyValue;
 		if (VarType == EVarType::CHOP)
 		{
 			ChannelNames = Other->ChannelNames;
@@ -1418,7 +1449,7 @@ bool FTouchEngineDynamicVariableStruct::CanResetToDefault() const
 	{
 	case EVarType::Bool:
 		{
-			break;
+			return ensure(DefaultValue.GetType() == EVariantTypes::Bool) && GetValueAsBool() != DefaultValue.GetValue<bool>();
 		}
 	case EVarType::Int:
 		{
@@ -1535,6 +1566,11 @@ void FTouchEngineDynamicVariableStruct::ResetToDefault()
 	{
 	case EVarType::Bool:
 		{
+			if (ensure(DefaultValue.GetType() == EVariantTypes::Bool))
+			{
+				SetValue(DefaultValue.GetValue<bool>());
+				return;
+			}
 			break;
 		}
 	case EVarType::Int:
@@ -1864,7 +1900,8 @@ bool FTouchEngineDynamicVariableStruct::Serialize(FArchive& Ar)
 		{
 		case EVarType::Bool:
 			{
-				bool TempBool = GetValueAsBool();
+				// A pulse is an event, not a state: a saved one would fire again on every load
+				bool TempBool = GetValueAsBool() && (VarIntent != EVarIntent::Pulse || Ar.IsTransacting());
 				Ar << TempBool;
 				break;
 			}
@@ -1958,7 +1995,7 @@ bool FTouchEngineDynamicVariableStruct::Serialize(FArchive& Ar)
 			{
 				bool TempBool = false;
 				Ar << TempBool;
-				SetValue(TempBool);
+				SetValue(TempBool && (VarIntent != EVarIntent::Pulse || Ar.IsTransacting()));
 				break;
 			}
 		case EVarType::Int:
@@ -2116,7 +2153,7 @@ FString FTouchEngineDynamicVariableStruct::ExportValue(const EPropertyPortFlags 
 	{
 	case EVarType::Bool:
 		{
-			const bool TempValue = GetValueAsBool();
+			const bool TempValue = GetValueAsBool() && VarIntent != EVarIntent::Pulse; // As when it is saved
 			ExportSingleValue<FBoolProperty>(ValueStr, TempValue, PortFlags);
 			break;
 		}
@@ -2359,6 +2396,10 @@ TFuture<bool> FTouchEngineDynamicVariableStruct::SendInput(UE::TouchEngine::FTou
 	case EVarType::CHOP:
 		{
 			const FTouchEngineCHOP CHOP = GetValueAsCHOP(); //no need to check if valid as this is checked down the track
+			if (CHOP.Channels.IsEmpty() && !bSendEmptyValue && !VariableManager.HasInputValue(VarIdentifier))
+			{
+				break; // Never set: the In CHOP keeps its own content (see bSendEmptyValue)
+			}
 			VariableManager.SetCHOPInput(VarIdentifier, CHOP);
 			break;
 		}
@@ -2374,6 +2415,10 @@ TFuture<bool> FTouchEngineDynamicVariableStruct::SendInput(UE::TouchEngine::FTou
 			{
 				int32 NumRows, NumColumns;
 				GetDATShape(NumRows, NumColumns);
+				if (NumRows == 0 && !bSendEmptyValue && !VariableManager.HasInputValue(VarIdentifier))
+				{
+					break; // Never set: the In DAT keeps its own content (see bSendEmptyValue)
+				}
 
 				FTouchDATFull Op;
 				Op.TableData = TouchObject<TETable>::make_take(TETableCreate());
@@ -2547,6 +2592,12 @@ FText FTouchEngineDynamicVariableStruct::GetTooltip() const
 	{
 		switch (VarType)
 		{
+		case EVarType::Bool:
+			if (ensure(DefaultValue.GetType() == EVariantTypes::Bool))
+			{
+				DefaultValueStr = DefaultValue.GetValue<bool>() ? TEXT("On") : TEXT("Off");
+			}
+			break;
 		case EVarType::Int:
 			DefaultValueStr = GetDefaultValueTooltipString<int32>();
 			break;
@@ -2683,7 +2734,7 @@ FTouchEngineCHOP UDEPRECATED_TouchEngineCHOPMinimal::ToCHOP() const
 
 TArray<FString> UTouchEngineDAT::GetRow(const int32 Row)
 {
-	if (Row < NumRows)
+	if (Row >= 0 && Row < NumRows)
 	{
 		TArray<FString> RetVal;
 
@@ -2719,7 +2770,7 @@ TArray<FString> UTouchEngineDAT::GetRowByName(const FString& RowName)
 
 TArray<FString> UTouchEngineDAT::GetColumn(const int32 Column)
 {
-	if (Column < NumColumns)
+	if (Column >= 0 && Column < NumColumns)
 	{
 		TArray<FString> RetVal;
 
@@ -2755,7 +2806,7 @@ TArray<FString> UTouchEngineDAT::GetColumnByName(const FString& ColumnName)
 
 FString UTouchEngineDAT::GetCell(const int32 Column, const int32 Row)
 {
-	if (Column < NumColumns && Row < NumRows)
+	if (Column >= 0 && Column < NumColumns && Row >= 0 && Row < NumRows)
 	{
 		const int32 Index = Row * NumColumns + Column;
 		return ValuesAppended[Index];
@@ -2774,7 +2825,7 @@ FString UTouchEngineDAT::GetCellByName(const FString& ColumnName, const FString&
 	{
 		TArray<FString> Row = GetRow(i);
 
-		if (Row[0] == RowName)
+		if (!Row.IsEmpty() && Row[0] == RowName)
 		{
 			RowNum = i;
 			break;
@@ -2785,7 +2836,7 @@ FString UTouchEngineDAT::GetCellByName(const FString& ColumnName, const FString&
 	{
 		TArray<FString> Col = GetColumn(i);
 
-		if (Col[0] == ColumnName)
+		if (!Col.IsEmpty() && Col[0] == ColumnName)
 		{
 			ColNum = i;
 			break;

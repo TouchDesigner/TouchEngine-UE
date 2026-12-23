@@ -136,7 +136,7 @@ namespace UE::TouchEngine
 
 		void CancelCurrentAndNextCooks_GameThread(ECookFrameResult CookFrameResult);
 		bool CancelCurrentFrame_GameThread(int64 FrameID, ECookFrameResult CookFrameResult = ECookFrameResult::Cancelled);
-		bool CheckIfCookTimedOut_GameThread(double CookTimeoutInSeconds);
+		bool CheckIfCookTimedOut_GameThread(double CookTimeoutInSeconds, double FirstCookTimeoutInSeconds);
 		const TSharedPtr<FTouchResourceProvider>& GetResourceProvider() const { return TouchResources.ResourceProvider;}
 
 	private:

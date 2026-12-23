@@ -69,6 +69,7 @@ void FToxAssetCustomization::CustomizeDetails(IDetailLayoutBuilder& DetailBuilde
 							.BrowseButtonImage(FAppStyle::GetBrush("PropertyWindow.Button_Ellipsis"))
 							.BrowseButtonStyle(FAppStyle::Get(), "HoverHintOnly")
 							.BrowseButtonToolTip(LOCTEXT("FilePathBrowseButtonToolTip", "Choose a file from this computer"))
+							.DialogReturnsFullPath(true) // The dialog returns a path relative to the engine binaries otherwise
 							.BrowseDirectory(this, &FToxAssetCustomization::HandleBrowseDirectory) //FPaths::ProjectContentDir() / TEXT("Movies"))
 							.FilePath(this, &FToxAssetCustomization::HandleFilePathPickerFilePath)
 							.FileTypeFilter_Static(&FToxAssetCustomization::HandleFilePathPickerFileTypeFilter)

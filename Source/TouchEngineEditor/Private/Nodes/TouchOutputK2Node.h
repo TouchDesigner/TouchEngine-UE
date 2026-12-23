@@ -64,6 +64,9 @@ public:
 	//~ K2Node implementation
 
 	//~ Begin UTouchK2NodeBase implementation
+	virtual FText GetNodeSummary() const override;
+	virtual TArray<FName> GetDescribedPins() const override;
+	virtual FText GetPinDescription(const FName& PinName) const override;
 	virtual bool IsPinCategoryValid(const UEdGraphPin* Pin) const override;
 	//~ End UTouchK2NodeBase implementation
 };

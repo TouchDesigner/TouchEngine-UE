@@ -168,11 +168,9 @@ namespace UE::TouchEngine
 				{
 					break; //if we reach a texture added this frame, we know the next textures will also have been added this frame so we stop removing from the pool
 				}
-				// as we might create a lot of textures and the GC might take some time to kick in, we expedite some of the cleaning
+				// The garbage collector destroys the object later. Its GPU memory is released now, as there can be many textures by then
 				TextureData.UETexture->RemoveFromRoot();
-				TextureData.UETexture->TextureReference.TextureReferenceRHI.SafeRelease();
-				TextureData.UETexture->ReleaseResource(); 
-				TextureData.UETexture->ConditionalBeginDestroy();
+				TextureData.UETexture->ReleaseResource();
 			}
 			TexturePool.RemoveAt(0);
 		}

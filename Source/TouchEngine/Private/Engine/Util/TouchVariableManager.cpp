@@ -14,10 +14,9 @@
 
 #include "Engine/Util/TouchVariableManager.h"
 
-#include <string>
-
 #include "Logging.h"
 #include "Engine/Util/TouchErrorLog.h"
+#include "Engine/Util/TouchUTF8String.h"
 #include "Rendering/TouchResourceProvider.h"
 #include "Rendering/Exporting/TouchExportParams.h"
 
@@ -67,8 +66,8 @@ namespace UE::TouchEngine
 		TouchObject<TELinkInfo> LinkInfo;
 		if (GetLinkInfo(Identifier, LinkInfo, TEScopeOutput, TELinkTypeFloatBuffer, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, GetCHOPOutput)))
 		{
-			const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
-			const char* IdentifierAsCStr = AnsiString.Get();
+			const FTouchUTF8String IdentifierUTF8(Identifier);
+			const char* IdentifierAsCStr = IdentifierUTF8.Get();
 			
 			TouchObject<TEFloatBuffer> Buf = nullptr;
 			const TEResult Result = TEInstanceLinkGetFloatBufferValue(TouchEngineInstance, IdentifierAsCStr, TELinkValueCurrent, Buf.take());
@@ -89,14 +88,19 @@ namespace UE::TouchEngine
 				const float* const* Channels = TEFloatBufferGetValues(Buf);
 				const char* const* ChannelNames = TEFloatBufferGetChannelNames(Buf);
 				Output.Channels.Empty(ChannelCount);
-				
-				if (TEFloatBufferIsTimeDependent(Buf))
-				{
-				}
 
-				for (int i = 0; i < ChannelCount; i++)
+				// The link has no buffer before its first value (0 channels), and a buffer can have no values, or channels without names
+				for (int32 i = 0; Channels && i < ChannelCount; i++)
 				{
-					Output.Channels.Add(FTouchEngineCHOPChannel{{Channels[i], static_cast<int>(NumSamples)},  ChannelNames[i]});
+					FTouchEngineCHOPChannel& Channel = Output.Channels.AddDefaulted_GetRef();
+					if (Channels[i])
+					{
+						Channel.Values = TArray<float>(Channels[i], static_cast<int32>(NumSamples));
+					}
+					if (ChannelNames && ChannelNames[i])
+					{
+						Channel.Name = UTF8_TO_TCHAR(ChannelNames[i]);
+					}
 				}
 				return Output;
 			}
@@ -120,7 +124,7 @@ namespace UE::TouchEngine
 			{
 				return *Top;
 			}
-			ErrorLog->AddError(FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Identifier, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, GetCHOPOutput),
+			ErrorLog->AddError(FTouchErrorLog::EErrorType::TEInstanceLinkGetValueError, Identifier, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, GetTOPOutput),
 				TEXT("No texture received for the variable."));
 		}
 		return nullptr;
@@ -132,17 +136,33 @@ namespace UE::TouchEngine
 		TouchObject<TELinkInfo> LinkInfo;
 		if (GetLinkInfo(Identifier, LinkInfo, TEScopeOutput, TELinkTypeStringData, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, GetTableOutput)))
 		{
-			const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
-			const char* IdentifierAsCStr = AnsiString.Get();
+			const FTouchUTF8String IdentifierUTF8(Identifier);
+			const char* IdentifierAsCStr = IdentifierUTF8.Get();
 			
-			const TEResult Result = TEInstanceLinkGetTableValue(TouchEngineInstance, IdentifierAsCStr, TELinkValueCurrent, DATFull.TableData.take());
-			UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceLinkGetTableValue(TEInstance: '%p', identifier: '%hs', which: 'TELinkValueCurrent', value: '%p') [Thread: '%s'] => Returned: '%s'"),
+			// A DAT output holds a TETable, or a TEString for a DAT that is not a table (a Text DAT for example). TEInstanceLinkGetTableValue gives nothing for those.
+			TouchObject<TEObject> Object;
+			const TEResult Result = TEInstanceLinkGetObjectValue(TouchEngineInstance, IdentifierAsCStr, TELinkValueCurrent, Object.take());
+			const TEObjectType ObjectType = Object ? TEGetType(Object) : TEObjectTypeUnknown;
+			UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceLinkGetObjectValue(TEInstance: '%p', identifier: '%hs', which: 'TELinkValueCurrent', value: '%p' [type: %d]) [Thread: '%s'] => Returned: '%s'"),
 				TouchEngineInstance.get(),
 				IdentifierAsCStr,
-				DATFull.TableData.get(),
+				Object.get(),
+				static_cast<int32>(ObjectType),
 				*GetCurrentThreadStr(),
 				*TEResultToString(Result)
 			);
+
+			if (Result == TEResultSuccess && ObjectType == TEObjectTypeTable)
+			{
+				DATFull.TableData.set(static_cast<TETable*>(Object.get()));
+			}
+			else if (Result == TEResultSuccess && ObjectType == TEObjectTypeString)
+			{
+				// The whole text in a single cell, as the parser does for the default value of a DAT input
+				DATFull.TableData = TouchObject<TETable>::make_take(TETableCreate());
+				TETableResize(DATFull.TableData, 1, 1);
+				TETableSetStringValue(DATFull.TableData, 0, 0, static_cast<const TEString*>(Object.get())->string);
+			}
 
 			if (Result != TEResultSuccess)
 			{
@@ -175,8 +195,8 @@ namespace UE::TouchEngine
 		TouchObject<TELinkInfo> LinkInfo;
 		if (GetLinkInfo(Identifier, LinkInfo, TEScopeOutput, TELinkTypeBoolean, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, GetBooleanOutput)))
 		{
-			const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
-			const char* IdentifierAsCStr = AnsiString.Get();
+			const FTouchUTF8String IdentifierUTF8(Identifier);
+			const char* IdentifierAsCStr = IdentifierUTF8.Get();
 			
 			const TEResult Result = TEInstanceLinkGetBooleanValue(TouchEngineInstance, IdentifierAsCStr, TELinkValueCurrent, &c);
 			UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceLinkGetBooleanValue(TEInstance: '%p', identifier: '%hs', which: 'TELinkValueCurrent', value: '%p') [Thread: '%s'] => Returned: '%s'"),
@@ -202,8 +222,8 @@ namespace UE::TouchEngine
 		TouchObject<TELinkInfo> LinkInfo;
 		if (GetLinkInfo(Identifier, LinkInfo, TEScopeOutput, TELinkTypeDouble, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, GetDoubleOutput)))
 		{
-			const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
-			const char* IdentifierAsCStr = AnsiString.Get();
+			const FTouchUTF8String IdentifierUTF8(Identifier);
+			const char* IdentifierAsCStr = IdentifierUTF8.Get();
 			
 			const TEResult Result = TEInstanceLinkGetDoubleValue(TouchEngineInstance, IdentifierAsCStr, TELinkValueCurrent, &c, 1);
 			UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceLinkGetDoubleValue(TEInstance: '%p', identifier: '%hs', which: 'TELinkValueCurrent', value: '%p', count: '1') [Thread: '%s'] => Returned: '%s'"),
@@ -229,8 +249,8 @@ namespace UE::TouchEngine
 		TouchObject<TELinkInfo> LinkInfo;
 		if (GetLinkInfo(Identifier, LinkInfo, TEScopeOutput, TELinkTypeInt, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, GetIntegerOutput)))
 		{
-			const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
-			const char* IdentifierAsCStr = AnsiString.Get();
+			const FTouchUTF8String IdentifierUTF8(Identifier);
+			const char* IdentifierAsCStr = IdentifierUTF8.Get();
 			
 			const TEResult Result = TEInstanceLinkGetIntValue(TouchEngineInstance, IdentifierAsCStr, TELinkValueCurrent, &c, 1);
 			UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceLinkGetIntValue(TEInstance: '%p', identifier: '%hs', which: 'TELinkValueCurrent', value: '%p', count: '1') [Thread: '%s'] => Returned: '%s'"),
@@ -256,8 +276,8 @@ namespace UE::TouchEngine
 		TouchObject<TELinkInfo> LinkInfo;
 		if (GetLinkInfo(Identifier, LinkInfo, TEScopeOutput, TELinkTypeDouble, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, GetDoubleArrayOutput)) && LinkInfo->count > 0)
 		{
-			const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
-			const char* IdentifierAsCStr = AnsiString.Get();
+			const FTouchUTF8String IdentifierUTF8(Identifier);
+			const char* IdentifierAsCStr = IdentifierUTF8.Get();
 
 			Values.SetNumZeroed(LinkInfo->count);
 			const TEResult Result = TEInstanceLinkGetDoubleValue(TouchEngineInstance, IdentifierAsCStr, TELinkValueCurrent, Values.GetData(), Values.Num());
@@ -285,8 +305,8 @@ namespace UE::TouchEngine
 		TouchObject<TELinkInfo> LinkInfo;
 		if (GetLinkInfo(Identifier, LinkInfo, TEScopeOutput, TELinkTypeInt, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, GetIntegerArrayOutput)) && LinkInfo->count > 0)
 		{
-			const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
-			const char* IdentifierAsCStr = AnsiString.Get();
+			const FTouchUTF8String IdentifierUTF8(Identifier);
+			const char* IdentifierAsCStr = IdentifierUTF8.Get();
 
 			Values.SetNumZeroed(LinkInfo->count);
 			const TEResult Result = TEInstanceLinkGetIntValue(TouchEngineInstance, IdentifierAsCStr, TELinkValueCurrent, Values.GetData(), Values.Num());
@@ -314,8 +334,8 @@ namespace UE::TouchEngine
 		TouchObject<TELinkInfo> LinkInfo;
 		if (GetLinkInfo(Identifier, LinkInfo, TEScopeOutput, TELinkTypeString, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, GetStringOutput)))
 		{
-			const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
-			const char* IdentifierAsCStr = AnsiString.Get();
+			const FTouchUTF8String IdentifierUTF8(Identifier);
+			const char* IdentifierAsCStr = IdentifierUTF8.Get();
 			
 			const TEResult Result = TEInstanceLinkGetStringValue(TouchEngineInstance, IdentifierAsCStr, TELinkValueCurrent, c.take());
 			UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceLinkGetStringValue(TEInstance: '%p', identifier: '%hs', which: 'TELinkValueCurrent', string: '%p') [Thread: '%s'] => Returned: '%s'"),
@@ -336,13 +356,21 @@ namespace UE::TouchEngine
 	}
 	
 
+	bool FTouchVariableManager::HasInputValue(const FString& Identifier) const
+	{
+		check(IsInGameThread());
+		const FTouchUTF8String IdentifierUTF8(Identifier);
+		TouchObject<TEObject> Object;
+		return TEInstanceLinkGetObjectValue(TouchEngineInstance, IdentifierUTF8.Get(), TELinkValueCurrent, Object.take()) == TEResultSuccess && Object;
+	}
+
 	void FTouchVariableManager::SetCHOPInputSingleSample(const FString& Identifier, const FTouchEngineCHOPChannel& CHOPChannel)
 	{
 		TouchObject<TELinkInfo> LinkInfo;
 		if (GetLinkInfo(Identifier, LinkInfo, TEScopeInput, TELinkTypeFloatBuffer, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, SetCHOPInputSingleSample)))
 		{
-			const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
-			const char* IdentifierAsCStr = AnsiString.Get();
+			const FTouchUTF8String IdentifierUTF8(Identifier);
+			const char* IdentifierAsCStr = IdentifierUTF8.Get();
 			
 			// Each value is a channel with a single sample, so TEFloatBufferSetValues needs one pointer per channel
 			const int32 ChannelCount = CHOPChannel.Values.Num();
@@ -357,8 +385,7 @@ namespace UE::TouchEngine
 				DataPointers.Add(&CHOPChannel.Values[Index]);
 			}
 
-			TouchObject<TEFloatBuffer> Buf;
-			Buf.take(TEFloatBufferCreate(-1.f, ChannelCount, 1, nullptr));
+			const TouchObject<TEFloatBuffer> Buf = TouchObject<TEFloatBuffer>::make_take(TEFloatBufferCreate(-1.f, ChannelCount, 1, nullptr));
 			const void* NullPointer = nullptr;
 			UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEFloatBufferCreate(rate: '%f', channels: '%d', capacity: '%d', names: '%p') [Thread: '%s'] => Returned: '%p'"),
 				-1.f,
@@ -383,8 +410,9 @@ namespace UE::TouchEngine
 				return;
 			}
 			
-			Result = TEInstanceLinkAddFloatBuffer(TouchEngineInstance, IdentifierAsCStr, Buf);
-			UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceLinkAddFloatBuffer(TEInstance: '%p', identifier: '%hs', TEFloatBuffer: '%p') [Thread: '%s'] => Returned: '%s'"),
+			// Not TEInstanceLinkAddFloatBuffer, which queues time-dependent buffers
+			Result = TEInstanceLinkSetFloatBufferValue(TouchEngineInstance, IdentifierAsCStr, Buf);
+			UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceLinkSetFloatBufferValue(TEInstance: '%p', identifier: '%hs', TEFloatBuffer: '%p') [Thread: '%s'] => Returned: '%s'"),
 				TouchEngineInstance.get(),
 				IdentifierAsCStr,
 				Buf.get(),
@@ -395,7 +423,7 @@ namespace UE::TouchEngine
 			if (Result != TEResultSuccess)
 			{
 				ErrorLog->AddResult(FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Result, Identifier, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, SetCHOPInputSingleSample),
-					TEXT("Unable to append buffer values"));
+					TEXT("Unable to set the buffer."));
 			}
 		}
 
@@ -406,16 +434,16 @@ namespace UE::TouchEngine
 		TouchObject<TELinkInfo> LinkInfo;
 		if (GetLinkInfo(Identifier, LinkInfo, TEScopeInput, TELinkTypeFloatBuffer, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, SetCHOPInput)))
 		{
-			const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
-			const char* IdentifierAsCStr = AnsiString.Get();
+			const FTouchUTF8String IdentifierUTF8(Identifier);
+			const char* IdentifierAsCStr = IdentifierUTF8.Get();
 			
 			int32 Capacity = CHOP.Channels.IsEmpty() ? 0 : CHOP.Channels[0].Values.Num();
 
 			bool bAreAllChannelNamesEmpty = true;
-			TArray<std::string> ChannelNamesANSI; // Store as temporary string to keep a reference until the buffer is created
+			TArray<TUniquePtr<FTouchUTF8String>> ChannelNamesUTF8; // Keeps the names alive until the buffer is created, which copies them
 			TArray<const char*> ChannelNames;
 			TArray<const float*> DataPointers;
-			ChannelNamesANSI.Reserve(CHOP.Channels.Num());
+			ChannelNamesUTF8.Reserve(CHOP.Channels.Num());
 			ChannelNames.Reserve(CHOP.Channels.Num());
 			DataPointers.Reserve(CHOP.Channels.Num());
 			
@@ -429,11 +457,8 @@ namespace UE::TouchEngine
 				const FString& ChannelName = CHOP.Channels[i].Name;
 				bAreAllChannelNamesEmpty &= ChannelName.IsEmpty();
 			
-				auto ChannelNameANSI = StringCast<ANSICHAR>(*ChannelName);
-				std::string ChannelNameString(ChannelNameANSI.Get());
-
-				const int32 Index = ChannelNamesANSI.Emplace(ChannelNameString);
-				ChannelNames.Emplace(ChannelName.IsEmpty() ? nullptr : ChannelNamesANSI[Index].c_str());
+				const TUniquePtr<FTouchUTF8String>& ChannelNameUTF8 = ChannelNamesUTF8.Add_GetRef(MakeUnique<FTouchUTF8String>(ChannelName));
+				ChannelNames.Emplace(ChannelName.IsEmpty() ? nullptr : ChannelNameUTF8->Get());
 
 				DataPointers.Add(CHOP.Channels[i].Values.GetData());
 			}
@@ -469,8 +494,9 @@ namespace UE::TouchEngine
 				return;
 			}
 			
-			Result = TEInstanceLinkAddFloatBuffer(TouchEngineInstance, IdentifierAsCStr, Buffer);
-			UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceLinkAddFloatBuffer(TEInstance: '%p', identifier: '%hs', TEFloatBuffer: '%p') [Thread: '%s'] => Returned: '%s'"),
+			// The buffer is not time-dependent: it replaces the value of the input. TEInstanceLinkAddFloatBuffer is only for time-dependent buffers, which it queues.
+			Result = TEInstanceLinkSetFloatBufferValue(TouchEngineInstance, IdentifierAsCStr, Buffer);
+			UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceLinkSetFloatBufferValue(TEInstance: '%p', identifier: '%hs', TEFloatBuffer: '%p') [Thread: '%s'] => Returned: '%s'"),
 				TouchEngineInstance.get(),
 				IdentifierAsCStr,
 				Buffer.get(),
@@ -481,7 +507,7 @@ namespace UE::TouchEngine
 			if (Result != TEResultSuccess)
 			{
 				ErrorLog->AddResult(FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Result, Identifier, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, SetCHOPInput),
-					TEXT("Unable to append buffer values"));
+					TEXT("Unable to set the buffer."));
 			}
 		}
 	}
@@ -495,8 +521,8 @@ namespace UE::TouchEngine
 		}
 		
 		// Fast path
-		const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
-		const char* IdentifierAsCStr = AnsiString.Get();
+		const FTouchUTF8String IdentifierUTF8(Identifier);
+		const char* IdentifierAsCStr = IdentifierUTF8.Get();
 		if (!Texture)
 		{
 			const void* NullPointer = nullptr;
@@ -539,10 +565,22 @@ namespace UE::TouchEngine
 
 				UE_LOG(LogTouchEngine, Verbose, TEXT("[SetTOPInput[%s]] ResourceProvider->ExportTextureToTouchEngine_AnyThread.Next => returned texture '%s' for input '%s' on frame %lld"), *GetCurrentThreadStr(), *ExportParams.TextureToBeExported->DebugName, *Identifier, ExportParams.FrameData.FrameID)
 
-				const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
-				const char* IdentifierAsCStr = AnsiString.Get();
+				const FTouchUTF8String IdentifierUTF8(Identifier);
+				const char* IdentifierAsCStr = IdentifierUTF8.Get();
 				
+				TEResult Result;
 				{
+					// Held during the calls: this runs on the render thread, while the game thread can unload the tox file or destroy the instance.
+					// A texture given to the instance, or kept in TOPInputs, after ClearSavedData would never be released.
+					FScopeLock Lock(&This->SetTextureLock);
+					if (This->bAreTOPInputsClosed)
+					{
+						UE_LOG(LogTouchEngine, Verbose, TEXT("[SetTOPInput[%s]] TouchEngine is being unloaded: texture '%s' is not sent to input '%s'"), *GetCurrentThreadStr(), *ExportParams.TextureToBeExported->DebugName, *Identifier)
+						Lock.Unlock();
+						Promise.SetValue(false);
+						return;
+					}
+					
 					// Logging before the call as the call will generate some texture callbacks and we want to keep the log consistent with the code
 					UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceLinkSetTextureValue(TEInstance: '%p', identifier: '%hs', texture: '%p' ['%s'], context: '%p') [Thread: '%s', Frame: '%lld']"),
 						This->TouchEngineInstance.get(),
@@ -553,7 +591,7 @@ namespace UE::TouchEngine
 						*GetCurrentThreadStr(),
 						ExportParams.FrameData.FrameID
 					)
-					const TEResult Result = TEInstanceLinkSetTextureValue(This->TouchEngineInstance, IdentifierAsCStr, ExportedTexture, This->ResourceProvider->GetContext());
+					Result = TEInstanceLinkSetTextureValue(This->TouchEngineInstance, IdentifierAsCStr, ExportedTexture, This->ResourceProvider->GetContext());
 					
 					const TEResult SetInterestResult = TEInstanceLinkSetInterest(This->TouchEngineInstance, IdentifierAsCStr, TELinkInterestNoValues);
 					UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceLinkSetInterest(TEInstance: '%p', identifier: '%hs', interest: 'TELinkInterestNoValues') [Thread: '%s', Frame: '%lld']  =>  '%s'"),
@@ -564,41 +602,29 @@ namespace UE::TouchEngine
 						*TEResultToString(SetInterestResult)
 					)
 					
-					if (Result != TEResultSuccess)
+					if (Result == TEResultSuccess)
 					{
-						UE_LOG(LogTouchEngineTECalls, Error, TEXT("  TEInstanceLinkSetTextureValue(TEInstance: '%p', identifier: '%hs', texture: '%p' ['%s'], context: '%p') [Thread: '%s', Frame: '%lld']  =>  returned '%s'"),
-							This->TouchEngineInstance.get(),
-							IdentifierAsCStr,
-							ExportedTexture.get(),
-							*ExportParams.TextureToBeExported->DebugName ,
-							This->ResourceProvider->GetContext(),
-							*GetCurrentThreadStr(),
-							ExportParams.FrameData.FrameID,
-							*TEResultToString(Result)
-						)
-						This->ErrorLog->AddResult(FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Result, Identifier, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, SetTOPInput));
-						Promise.SetValue(false);
-						return;
+						// Used to clear the input texture values when cancelling. See ClearSavedData. todo: do we actually need to keep the TETexture all this time?
+						FScopeLock InputsLock(&This->TOPInputsLock);
+						This->TOPInputs.Add(FName(Identifier), ExportedTexture);
 					}
 				}
-
+				
+				if (Result != TEResultSuccess)
 				{
-					// This array is used to clear the input texture values when cancelling. See ClearSavedData
-					FScopeLock Lock(&This->TOPInputsLock); //todo: do we actually need to keep the TETexture all this time?
-					const FName ParamName(Identifier);
-					if (const TouchObject<TETexture>* Top = This->TOPInputs.Find(ParamName))
-					{
-						if (Top->get() != ExportedTexture.get())
-						{
-							This->TOPInputs.Add(ParamName, ExportedTexture);
-						}
-					}
-					else
-					{
-						This->TOPInputs.Add(ParamName, ExportedTexture);
-					}
+					UE_LOG(LogTouchEngineTECalls, Error, TEXT("  TEInstanceLinkSetTextureValue(TEInstance: '%p', identifier: '%hs', texture: '%p' ['%s'], context: '%p') [Thread: '%s', Frame: '%lld']  =>  returned '%s'"),
+						ExportParams.Instance.get(),
+						IdentifierAsCStr,
+						ExportedTexture.get(),
+						*ExportParams.TextureToBeExported->DebugName ,
+						This->ResourceProvider->GetContext(),
+						*GetCurrentThreadStr(),
+						ExportParams.FrameData.FrameID,
+						*TEResultToString(Result)
+					)
+					This->ErrorLog->AddResult(FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Result, Identifier, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, SetTOPInput));
 				}
-				Promise.SetValue(true);
+				Promise.SetValue(Result == TEResultSuccess);
 			});
 		
 		return Future;
@@ -609,8 +635,8 @@ namespace UE::TouchEngine
 		TouchObject<TELinkInfo> LinkInfo;
 		if (GetLinkInfo(Identifier, LinkInfo, TEScopeInput, TELinkTypeBoolean, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, SetBooleanInput)))
 		{
-			const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
-			const char* IdentifierAsCStr = AnsiString.Get();
+			const FTouchUTF8String IdentifierUTF8(Identifier);
+			const char* IdentifierAsCStr = IdentifierUTF8.Get();
 
 			const TEResult Result = TEInstanceLinkSetBooleanValue(TouchEngineInstance, IdentifierAsCStr, Op);
 			UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceLinkSetBooleanValue(TEInstance: '%p', identifier: '%hs', value: '%s') [Thread: '%s'] => Returned: '%s'"),
@@ -633,8 +659,8 @@ namespace UE::TouchEngine
 		TouchObject<TELinkInfo> LinkInfo;
 		if (GetLinkInfo(Identifier, LinkInfo, TEScopeInput, TELinkTypeDouble, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, SetDoubleInput)))
 		{
-			const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
-			const char* IdentifierAsCStr = AnsiString.Get();
+			const FTouchUTF8String IdentifierUTF8(Identifier);
+			const char* IdentifierAsCStr = IdentifierUTF8.Get();
 			
 			if (Op.Num() > LinkInfo->count)
 			{
@@ -668,8 +694,8 @@ namespace UE::TouchEngine
 		TouchObject<TELinkInfo> LinkInfo;
 		if (GetLinkInfo(Identifier, LinkInfo, TEScopeInput, TELinkTypeInt, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, SetIntegerInput)))
 		{
-			const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
-			const char* IdentifierAsCStr = AnsiString.Get();
+			const FTouchUTF8String IdentifierUTF8(Identifier);
+			const char* IdentifierAsCStr = IdentifierUTF8.Get();
 
 			if (Op.Num() > LinkInfo->count)
 			{
@@ -703,8 +729,8 @@ namespace UE::TouchEngine
 		TouchObject<TELinkInfo> LinkInfo;
 		if (GetLinkInfo(Identifier, LinkInfo, TEScopeInput, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, SetStringInput)))
 		{
-			const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
-			const char* IdentifierAsCStr = AnsiString.Get();
+			const FTouchUTF8String IdentifierUTF8(Identifier);
+			const char* IdentifierAsCStr = IdentifierUTF8.Get();
 			if (LinkInfo->type == TELinkTypeString)
 			{
 				const TEResult Result = TEInstanceLinkSetStringValue(TouchEngineInstance, IdentifierAsCStr, Op);
@@ -771,8 +797,8 @@ namespace UE::TouchEngine
 		TouchObject<TELinkInfo> LinkInfo;
 		if (GetLinkInfo(Identifier, LinkInfo, TEScopeInput, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, SetTableInput)))
 		{
-			const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
-			const char* IdentifierAsCStr = AnsiString.Get();
+			const FTouchUTF8String IdentifierUTF8(Identifier);
+			const char* IdentifierAsCStr = IdentifierUTF8.Get();
 			if (LinkInfo->type == TELinkTypeString)
 			{
 				const char* String = TETableGetStringValue(Op.TableData, 0, 0);
@@ -837,6 +863,12 @@ namespace UE::TouchEngine
 
 	void FTouchVariableManager::ClearSavedData()
 	{
+		{
+			// Waits for a texture being set right now. The ones still being exported on the render thread are not set after this.
+			FScopeLock Lock(&SetTextureLock);
+			bAreTOPInputsClosed = true;
+		}
+		
 		TArray<FName> InputKeys;
 		{
 			FScopeLock ILock(&TOPInputsLock);
@@ -846,8 +878,8 @@ namespace UE::TouchEngine
 		
 		for (FName Identifier :InputKeys)
 		{
-			const auto AnsiString = StringCast<ANSICHAR>(*Identifier.ToString());
-			const char* IdentifierAsCStr = AnsiString.Get();
+			const FTouchUTF8String IdentifierUTF8(Identifier.ToString());
+			const char* IdentifierAsCStr = IdentifierUTF8.Get();
 			TEInstanceLinkSetTextureValue(TouchEngineInstance, IdentifierAsCStr, nullptr, ResourceProvider->GetContext()); // 
 		}
 	}
@@ -855,8 +887,8 @@ namespace UE::TouchEngine
 	bool FTouchVariableManager::GetLinkInfo(const FString& Identifier, TouchObject<TELinkInfo>& LinkInfo, TEScope ExpectedScope, TELinkType ExpectedType, const FName& FunctionName) const
 	{
 		check(IsInGameThread());
-		const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
-		const char* IdentifierAsCStr = AnsiString.Get();
+		const FTouchUTF8String IdentifierUTF8(Identifier);
+		const char* IdentifierAsCStr = IdentifierUTF8.Get();
 		const TEResult Result = TEInstanceLinkGetInfo(TouchEngineInstance, IdentifierAsCStr, LinkInfo.take());
 		if (Result == TEResultSuccess && LinkInfo->scope == ExpectedScope && LinkInfo->type == ExpectedType)
 		{
@@ -868,7 +900,7 @@ namespace UE::TouchEngine
 		}
 		else if (LinkInfo->scope != ExpectedScope)
 		{
-			ErrorLog->AddScopeMismatchError(LinkInfo, TEScopeOutput, Identifier, FunctionName);
+			ErrorLog->AddScopeMismatchError(LinkInfo, ExpectedScope, Identifier, FunctionName);
 		}
 		else if (LinkInfo->type != ExpectedType)
 		{
@@ -880,8 +912,8 @@ namespace UE::TouchEngine
 	bool FTouchVariableManager::GetLinkInfo(const FString& Identifier, TouchObject<TELinkInfo>& LinkInfo, TEScope ExpectedScope, const FName& FunctionName) const
 	{
 		check(IsInGameThread());
-		const auto AnsiString = StringCast<ANSICHAR>(*Identifier);
-		const char* IdentifierAsCStr = AnsiString.Get();
+		const FTouchUTF8String IdentifierUTF8(Identifier);
+		const char* IdentifierAsCStr = IdentifierUTF8.Get();
 		const TEResult Result = TEInstanceLinkGetInfo(TouchEngineInstance, IdentifierAsCStr, LinkInfo.take());
 		if (Result == TEResultSuccess && LinkInfo->scope == ExpectedScope)
 		{
@@ -893,7 +925,7 @@ namespace UE::TouchEngine
 		}
 		else if (LinkInfo->scope != ExpectedScope)
 		{
-			ErrorLog->AddScopeMismatchError(LinkInfo, TEScopeOutput, Identifier, FunctionName);
+			ErrorLog->AddScopeMismatchError(LinkInfo, ExpectedScope, Identifier, FunctionName);
 		}
 		return false;
 	}

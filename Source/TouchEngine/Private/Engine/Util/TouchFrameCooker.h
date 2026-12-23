@@ -58,7 +58,13 @@ namespace UE::TouchEngine
 		 * @return Returns true if the frame with the GivenID was cancelled
 		 */
 		bool CancelCurrentFrame_GameThread(int64 FrameID, ECookFrameResult CookFrameResult = ECookFrameResult::Cancelled);
-		bool CheckIfCookTimedOut_GameThread(double CookTimeoutInSeconds);
+		/** Cancels the cook in progress if it has been running for longer than GetTimeoutOfCook. Returns true if it was cancelled. */
+		bool CheckIfCookTimedOut_GameThread(double CookTimeoutInSeconds, double FirstCookTimeoutInSeconds);
+		/** How long the given cook can take. The first one after a load has its own timeout, as it is much slower: a new cooker is created for each load, so it always has the ID FIRST_FRAME_ID. */
+		static double GetTimeoutOfCook(int64 FrameID, double CookTimeoutInSeconds, double FirstCookTimeoutInSeconds)
+		{
+			return FrameID == FIRST_FRAME_ID ? FMath::Max(CookTimeoutInSeconds, FirstCookTimeoutInSeconds) : CookTimeoutInSeconds;
+		}
 
 		/** Returns the FrameID to be used for the next cook. */
 		int64 GetNextFrameID() const { return NextFrameID; }
@@ -89,10 +95,8 @@ namespace UE::TouchEngine
 		
 		struct FPendingFrameCook : FCookFrameRequest
 		{
-			/* The time at which the job was created */
-			FDateTime JobCreationTime = FDateTime::Now();
-			/* The time at which the job started being processed (inputs being sent), then the time at which it was sent to TE with TEInstanceStartFrameAtTime. Used to check the Timeout */
-			FDateTime JobStartTime = FDateTime::MinValue();
+			/* The time (FPlatformTime::Seconds) at which the job started being processed (inputs being sent), then the time at which it was sent to TE with TEInstanceStartFrameAtTime. Used to check the Timeout */
+			double JobStartTime = 0.0;
 			/* As we are waiting for textures to be available in RenderThread before sending the cook to TE, the cook might not have actually started yet */
 			bool bWasJobSentToTouchEngine = false;
 			/** True while TEInstanceStartFrameAtTime is called, outside the lock. TouchEngine has no frame to cancel until it returns. */

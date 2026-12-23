@@ -224,9 +224,31 @@ uint32 FTouchEngineDynamicVariableStructDetailsCustomization::GenerateInputVaria
 			}
 		case EVarType::Bool:
 			{
+				if (DynVar->VarIntent == EVarIntent::Pulse)
+				{
+					// A pulse is an event, not a value to edit: a button, like in TouchDesigner
+					InputGroup.AddPropertyRow(DynVarHandle) // we need a property handle to allow display name copy
+						.ShowPropertyButtons(false)
+						.CustomWidget()
+						.NameContent()
+						[
+							CreateNameWidget(DynVar->VarLabel, DynVar->GetTooltip(), DynVarHandle)
+						]
+						.ValueContent()
+						[
+							SNew(SButton)
+							.Text(LOCTEXT("Pulse", "Pulse"))
+							.ToolTipText(LOCTEXT("PulseTooltip", "Pulses the parameter on the next cook. Only available while this component runs."))
+							.IsEnabled_Lambda([WeakComponent = TouchEngineComponent]() { return WeakComponent.IsValid() && WeakComponent->IsRunning(); })
+							.OnClicked(this, &FTouchEngineDynamicVariableStructDetailsCustomization::HandlePulseClicked, DynVar->VarIdentifier)
+						];
+					break;
+				}
+
 				InputGroup.AddPropertyRow(DynVarHandle) // we need a property handle to allow display name copy
 					.ShowPropertyButtons(false)
 					.CustomWidget()
+					.OverrideResetToDefault(ResetToDefault)
 					.NameContent()
 					[
 						CreateNameWidget(DynVar->VarLabel, DynVar->GetTooltip(), DynVarHandle)
@@ -313,6 +335,7 @@ uint32 FTouchEngineDynamicVariableStructDetailsCustomization::GenerateInputVaria
 						InputGroup.AddPropertyRow(DynVarHandle) // we need a property handle to allow display name copy
 							.ShowPropertyButtons(false)
 							.CustomWidget()
+							.OverrideResetToDefault(ResetToDefault)
 							.NameContent()
 							[
 								CreateNameWidget(DynVar->VarLabel, DynVar->GetTooltip(), DynVarHandle)
@@ -903,6 +926,7 @@ uint32 FTouchEngineDynamicVariableStructDetailsCustomization::GenerateOutputVari
 
 		FString& Identifier = DynVar->VarIdentifier;
 		DynamicVariablesData.Add(Identifier, FDynVarData{Identifier, DynVarHandle});
+		TWeakPtr<FTouchEngineDynamicVariableStructDetailsCustomization> ThisWeak = SharedThis(this);
 
 		switch (DynVar->VarType)
 		{
@@ -918,7 +942,6 @@ uint32 FTouchEngineDynamicVariableStructDetailsCustomization::GenerateOutputVari
 			{
 				const TSharedPtr<IPropertyHandle> CHOPHandle = DynVarHandle->GetChildHandle(GET_MEMBER_NAME_CHECKED(FTouchEngineDynamicVariableStruct, CHOPProperty));
 				
-				TSharedPtr<STextBlock> TextBlock;
 				OutputGroup.AddPropertyRow(CHOPHandle.ToSharedRef()).IsEnabled(false)
 				.CustomWidget()
 				.NameContent()
@@ -928,10 +951,17 @@ uint32 FTouchEngineDynamicVariableStructDetailsCustomization::GenerateOutputVari
 				.ValueContent()
 				.MaxDesiredWidth(250)
 				[
-					SAssignNew(TextBlock, STextBlock)
-					.Text(FText::Format(LOCTEXT("CHOPAtRunTime", "CHOP [{0} Channels, {1} Samples]"),
-						DynVar->CHOPProperty.GetNumChannels(),
-						DynVar->CHOPProperty.GetNumSamples()))
+					SNew(STextBlock)
+					.Text_Lambda([ThisWeak, Identifier]()
+					{
+						FTouchEngineDynamicVariableStruct* Var;
+						TSharedPtr<IPropertyHandle> VarHandle;
+						if (!GetDynamicVariableByIdentifierWeak(ThisWeak, Identifier, Var, VarHandle))
+						{
+							return FText();
+						}
+						return FText::Format(LOCTEXT("CHOPAtRunTime", "CHOP [{0} Channels, {1} Samples]"), Var->CHOPProperty.GetNumChannels(), Var->CHOPProperty.GetNumSamples());
+					})
 				];
 				// these seem to only work for right click > Copy Display Name if set after creating the PropertyRow.
 				CHOPHandle->SetPropertyDisplayName(FText::FromString(DynVar->VarLabel));
@@ -977,7 +1007,22 @@ uint32 FTouchEngineDynamicVariableStructDetailsCustomization::GenerateOutputVari
 					.MaxDesiredWidth(250)
 					[
 						SNew(STextBlock)
-						.Text(LOCTEXT("DATAtRunTime", "DAT data will be filled at runtime"))
+						.Text_Lambda([ThisWeak, Identifier]()
+						{
+							FTouchEngineDynamicVariableStruct* Var;
+							TSharedPtr<IPropertyHandle> VarHandle;
+							if (!GetDynamicVariableByIdentifierWeak(ThisWeak, Identifier, Var, VarHandle))
+							{
+								return FText();
+							}
+							if (!Var->bIsArray)
+							{
+								return FText::FromString(Var->GetValueAsString());
+							}
+							int32 NumRows, NumColumns;
+							Var->GetDATShape(NumRows, NumColumns);
+							return FText::Format(LOCTEXT("DATAtRunTime", "DAT [{0} Rows, {1} Columns]"), NumRows, NumColumns);
+						})
 					]
 					;
 				break;
@@ -1065,6 +1110,19 @@ void FTouchEngineDynamicVariableStructDetailsCustomization::HandleChecked(ECheck
 		Var.SetValue(InState == ECheckBoxState::Checked);
 		Var.SetFrameLastUpdatedFromNextCookFrame(EngineInfo);
 	});
+}
+
+FReply FTouchEngineDynamicVariableStructDetailsCustomization::HandlePulseClicked(FString Identifier)
+{
+	FTouchEngineDynamicVariableStruct* DynVar;
+	TSharedPtr<IPropertyHandle> DynVarHandle;
+	if (GetDynamicVariableByIdentifier(Identifier, DynVar, DynVarHandle))
+	{
+		// Not an edit: it is not saved, so there is nothing to undo
+		DynVar->SetValue(true);
+		DynVar->SetFrameLastUpdatedFromNextCookFrame(TouchEngineComponent->EngineInfo);
+	}
+	return FReply::Handled();
 }
 
 void FTouchEngineDynamicVariableStructDetailsCustomization::HandleTextBoxTextCommitted(const FText& NewText, ETextCommit::Type CommitInfo, FString Identifier)

@@ -21,6 +21,7 @@
 #include "ToxAsset.h"
 #include "Engine/TouchEngineInfo.h"
 #include "Engine/TouchEngineSubsystem.h"
+#include "Engine/Util/TouchFrameCooker.h"
 #include "Engine/Util/CookFrameData.h"
 
 #include "Engine/Engine.h"
@@ -893,6 +894,16 @@ void UTouchEngineComponentBase::StartNewCook(double TimeInSeconds)
 	using namespace UE::TouchEngine;
 	check(EngineInfo);
 
+	if (CookMode == ETouchEngineCookMode::Synchronized && EngineInfo->IsCookingFrame())
+	{
+		// A cook timed out and TouchEngine is still busy with it. A new cook would be queued behind it, and could only start once this thread is done
+		// waiting for it: this tick would wait for the whole timeout, and so would every tick after it as each new cook would find the previous one in progress.
+		// So no cook starts until TouchEngine is available again. The values set in the meantime are kept for the next cook.
+		UE_LOG(LogTouchEngineComponent, Verbose, TEXT("[StartNewCook[%s]] TouchEngine is still busy with a previous cook, no new cook is started"), *GetCurrentThreadStr())
+		EngineInfo->CheckIfCookTimedOut_GameThread(CookTimeout, FirstCookTimeout);
+		return;
+	}
+
 	if (CookMode == ETouchEngineCookMode::Synchronized)
 	{
 		// In Synchronized mode it is easy to mess up other UE systems as we need to wait so we flush the commands before starting
@@ -953,14 +964,15 @@ void UTouchEngineComponentBase::StartNewCook(double TimeInSeconds)
 		DECLARE_SCOPE_CYCLE_COUNTER(TEXT("II. [GT] Synchronized Wait"), STAT_TE_II, STATGROUP_TouchEngine);
 		UE_LOG(LogTouchEngineComponent, Log, TEXT("   [UTouchEngineComponentBase::StartNewCook[%s]] About to wait for PendingCookFrame for frame %lld"), *GetCurrentThreadStr(), InputFrameData.FrameID)
 		FlushRenderingCommands(); //We need to ensure the RHI Thread starts the copies before we wait or we would end in a deadlock
-		const bool bDidCookTimeout = !PendingCookFrame.WaitFor(FTimespan::FromSeconds(CookTimeout));
+		const double TimeoutInSeconds = FTouchFrameCooker::GetTimeoutOfCook(InputFrameData.FrameID, CookTimeout, FirstCookTimeout);
+		const bool bDidCookTimeout = !PendingCookFrame.WaitFor(FTimespan::FromSeconds(TimeoutInSeconds));
 		UE_LOG(LogTouchEngineComponent, Log, TEXT("   [UTouchEngineComponentBase::StartNewCook[%s]] Done waiting for PendingCookFrame for frame %lld. Cook timeout? %s"), *GetCurrentThreadStr(), InputFrameData.FrameID, bDidCookTimeout ? TEXT("TRUE") : TEXT("false"))
 	}
 	
 	// 6. We check if the cook timed out
 	if (EngineInfo)
 	{
-		EngineInfo->CheckIfCookTimedOut_GameThread(CookTimeout);
+		EngineInfo->CheckIfCookTimedOut_GameThread(CookTimeout, FirstCookTimeout);
 	}
 }
 
@@ -1067,15 +1079,19 @@ void UTouchEngineComponentBase::LoadToxInternal(bool bForceReloadTox, bool bInSk
 	{
 		return;
 	}
-	const bool bLoading = IsLoading();
-	const bool bLoaded = IsLoaded();
-	const bool bLoadingOrLoaded = bLoading || bLoaded;
-	if (!bForceReloadTox && bLoadingOrLoaded && EngineInfo && !bForceReloadFromCache) // If not force reloading and the engine is already loaded, then exit here
+	if (!bForceReloadTox && !bForceReloadFromCache && EngineInfo)
 	{
-		return;
+		// Exit here if the current file is already loaded or loading. ToxAsset can have changed since the engine loaded its file, and the
+		// variables can be older than the data the subsystem has (EnsureToxMetadataIsSet updates them), so being loaded is not enough.
+		const bool bIsUpToDate = ShouldUseLocalTouchEngine()
+			? (IsLoading() || IsLoaded()) && EngineInfo->Engine->GetToxPath() == GetAbsoluteToxPath()
+			: IsLoading();
+		if (bIsUpToDate)
+		{
+			return;
+		}
 	}
 
-	
 	// A load that finishes after a newer load started, or after ToxAsset changed, must not apply its variables
 	const uint32 ThisLoadGeneration = ++LoadGeneration;
 	auto IsLatestLoad = [ThisLoadGeneration, LoadedToxAsset = TWeakObjectPtr<UToxAsset>(ToxAsset)](const UTouchEngineComponentBase* Component)
@@ -1165,6 +1181,11 @@ void UTouchEngineComponentBase::EnsureToxMetadataIsSet(const UE::TouchEngine::FT
 	{
 		ErrorMessage = LoadResult.FailureResult->ErrorMessage;
 	}
+	else if (!DynamicVariables.HasSameVariables(LoadResult.SuccessResult->Inputs, LoadResult.SuccessResult->Outputs))
+	{
+		// A component that has no variables yet, or that was saved before the tox file changed
+		HandleToxLoaded(LoadResult, false, true);
+	}
 	else if (ensure(EngineInfo))
 	{
 		DynamicVariables.EnsureMetadataIsSet(LoadResult.SuccessResult->Inputs, LoadResult.SuccessResult->Outputs);
@@ -1198,7 +1219,7 @@ void UTouchEngineComponentBase::CreateEngineInfo()
 	
 	// Also when the instance was kept from an earlier load: the cook mode is used from the next load on, and the frame rate right away
 	Engine->SetCookMode(CookMode == ETouchEngineCookMode::Independent);
-	Engine->SetFrameRate(TEFrameRate);
+	Engine->SetFrameRate(FMath::Max<int64>(TEFrameRate, 1)); // Can be lower in assets saved before the property had a minimum
 }
 
 FString UTouchEngineComponentBase::GetAbsoluteToxPath() const

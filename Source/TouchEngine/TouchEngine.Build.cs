@@ -13,22 +13,14 @@
 */
 
 using UnrealBuildTool;
-using System.IO;
 
 public class TouchEngine : ModuleRules
 {
-	private string ModulePath
-	{
-		get { return ModuleDirectory; }
-	}
-
 	public TouchEngine(ReadOnlyTargetRules Target) : base(Target)
 	{
 		bUseUnity = false;
 		PCHUsage = ModuleRules.PCHUsageMode.UseExplicitOrSharedPCHs;
 		
-		var EngineDir = Path.GetFullPath(Target.RelativeEnginePath);
-
 		PublicDependencyModuleNames.AddRange(
 			new string[]
 			{
@@ -50,44 +42,7 @@ public class TouchEngine : ModuleRules
 			PrecompileForTargets = PrecompileTargetsType.None;
 		}
 
-		if (Target.IsInPlatformGroup(UnrealPlatformGroup.Windows))
-		{
-			PrivateDependencyModuleNames.AddRange(
-				new string[]
-				{
-					"D3D12RHI"
-				});
-
-			PrivateIncludePaths.AddRange(
-				new string[] {
-					Path.Combine(EngineDir, @"Source\Runtime\D3D12RHI\Private"),
-					Path.Combine(EngineDir, @"Source\Runtime\D3D12RHI\Private\Windows")
-				});
-
-			AddEngineThirdPartyPrivateStaticDependencies(Target, "DX12");
-
-			PublicSystemLibraries.AddRange(new string[] {
-				"DXGI.lib",
-				"d3d12.lib"
-			});
-
-			AddEngineThirdPartyPrivateStaticDependencies(Target, "NVAftermath");
-			if (Target.Version.MajorVersion == 5 && Target.Version.MinorVersion < 4)
-			{
-				AddEngineThirdPartyPrivateStaticDependencies(Target, "IntelMetricsDiscovery");
-			}
-			AddEngineThirdPartyPrivateStaticDependencies(Target, "IntelExtensionsFramework");
-		}
-		
-		PrivateDependencyModuleNames.AddRange(
-		new string[]
-		{
-			"RenderCore",
-			"RHI",
-			"SlateCore",
-		});
-
-		AddEngineThirdPartyPrivateStaticDependencies(Target, "NVAftermath");
+		PrivateDependencyModuleNames.Add("SlateCore");
 
 		if (Target.bBuildEditor)
 		{

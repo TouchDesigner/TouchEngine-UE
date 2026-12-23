@@ -17,6 +17,7 @@
 #include "Logging.h"
 #include "TouchEngineDynamicVariableStruct.h"
 #include "Engine/TEDebug.h"
+#include "Engine/Util/TouchUTF8String.h"
 #include "TouchEngine/TEFloatBuffer.h"
 #include "TouchEngine/TouchObject.h"
 
@@ -189,8 +190,8 @@ FString FTouchEngineParserUtils::GetVarDomainChar(EVarScope Scope)
 TEResult FTouchEngineParserUtils::ParseChildren(TEInstance* Instance, const FTouchEngineDynamicVariableStruct& Variable, TArray<FTouchEngineDynamicVariableStruct>& VariableList)
 {
 	check(Variable.VarType == EVarType::Group || Variable.VarType == EVarType::Sequence);
-	const auto AnsiString = StringCast<ANSICHAR>(*Variable.VarIdentifier);
-	const char* Identifier = AnsiString.Get();
+	const UE::TouchEngine::FTouchUTF8String IdentifierUTF8(Variable.VarIdentifier);
+	const char* Identifier = IdentifierUTF8.Get();
 
 	TArray<FTouchEngineDynamicVariableStruct> ChildrenVariables;
 
@@ -228,19 +229,32 @@ TEResult FTouchEngineParserUtils::ParseChildren(TEInstance* Instance, const FTou
 }
 
 
+// The functions below set the default value declared by the tox file, and start the variable from the current value of the link: right
+// after the load, it is the value the parameter was saved with in TouchDesigner, which can be different from its default.
+
 void FTouchEngineParserUtils::SetDefaultBoolValue(TEInstance* Instance, FTouchEngineDynamicVariableStruct& Variable)
 {
 	check(Variable.VarType == EVarType::Bool);
 	check(Variable.VarScope == EVarScope::Input || Variable.VarScope == EVarScope::Parameter);
-	const auto AnsiString = StringCast<ANSICHAR>(*Variable.VarIdentifier);
-	const char* Identifier = AnsiString.Get();
+	const UE::TouchEngine::FTouchUTF8String IdentifierUTF8(Variable.VarIdentifier);
+	const char* Identifier = IdentifierUTF8.Get();
 
-	bool DefaultVal;
+	if (Variable.VarIntent == EVarIntent::Pulse)
+	{
+		// A pulse is an event: it has no default, and nothing to start from
+		Variable.SetValue(false);
+		return;
+	}
+
+	bool DefaultVal = false;
 	const TEResult Result = TEInstanceLinkGetBooleanValue(Instance, Identifier, TELinkValueDefault, &DefaultVal);
 
 	if (Result == TEResultSuccess)
 	{
-		Variable.SetValue(DefaultVal);
+		Variable.DefaultValue = DefaultVal;
+		bool CurrentVal = DefaultVal;
+		TEInstanceLinkGetBooleanValue(Instance, Identifier, TELinkValueCurrent, &CurrentVal);
+		Variable.SetValue(CurrentVal);
 	}
 	else
 	{
@@ -252,8 +266,8 @@ void FTouchEngineParserUtils::SetDefaultDoubleValue(TEInstance* Instance, FTouch
 {
 	check(Variable.VarType == EVarType::Double);
 	check(Variable.VarScope == EVarScope::Input || Variable.VarScope == EVarScope::Parameter);
-	const auto AnsiString = StringCast<ANSICHAR>(*Variable.VarIdentifier);
-	const char* Identifier = AnsiString.Get();
+	const UE::TouchEngine::FTouchUTF8String IdentifierUTF8(Variable.VarIdentifier);
+	const char* Identifier = IdentifierUTF8.Get();
 
 	if (!Variable.bIsArray)
 	{
@@ -267,7 +281,9 @@ void FTouchEngineParserUtils::SetDefaultDoubleValue(TEInstance* Instance, FTouch
 		if (Result == TEResultSuccess)
 		{
 			Variable.DefaultValue = DefaultVal;
-			Variable.SetValue(DefaultVal);
+			double CurrentVal = DefaultVal;
+			const bool bHasCurrentVal = TEInstanceLinkGetDoubleValue(Instance, Identifier, TELinkValueCurrent, &CurrentVal, 1) == TEResultSuccess;
+			Variable.SetValue(bHasCurrentVal ? CurrentVal : DefaultVal);
 		}
 		else
 		{
@@ -287,7 +303,9 @@ void FTouchEngineParserUtils::SetDefaultDoubleValue(TEInstance* Instance, FTouch
 		if (Result == TEResultSuccess)
 		{
 			Variable.DefaultValue = DefaultValues;
-			Variable.SetValue(DefaultValues);
+			TArray<double> CurrentValues = DefaultValues;
+			const bool bHasCurrentValues = TEInstanceLinkGetDoubleValue(Instance, Identifier, TELinkValueCurrent, CurrentValues.GetData(), Variable.Count) == TEResultSuccess;
+			Variable.SetValue(bHasCurrentValues ? CurrentValues : DefaultValues);
 		}
 		else
 		{
@@ -300,8 +318,8 @@ void FTouchEngineParserUtils::SetDefaultIntValue(TEInstance* Instance, FTouchEng
 {
 	check(Variable.VarType == EVarType::Int);
 	check(Variable.VarScope == EVarScope::Input || Variable.VarScope == EVarScope::Parameter);
-	const auto AnsiString = StringCast<ANSICHAR>(*Variable.VarIdentifier);
-	const char* Identifier = AnsiString.Get();
+	const UE::TouchEngine::FTouchUTF8String IdentifierUTF8(Variable.VarIdentifier);
+	const char* Identifier = IdentifierUTF8.Get();
 
 	if (!Variable.bIsArray)
 	{
@@ -314,7 +332,8 @@ void FTouchEngineParserUtils::SetDefaultIntValue(TEInstance* Instance, FTouchEng
 			Variable.VarIntent = EVarIntent::DropDown;
 			for (int i = 0; i < ChoiceLabels->count; i++)
 			{
-				Variable.DropDownData.Add({i, ChoiceLabels->strings[i], ChoiceLabels->strings[i]});
+				const FString Label(UTF8_TO_TCHAR(ChoiceLabels->strings[i]));
+				Variable.DropDownData.Add({i, Label, Label});
 			}
 		}
 
@@ -328,7 +347,9 @@ void FTouchEngineParserUtils::SetDefaultIntValue(TEInstance* Instance, FTouchEng
 		if (Result == TEResultSuccess)
 		{
 			Variable.DefaultValue = DefaultVal;
-			Variable.SetValue(DefaultVal);
+			int CurrentVal = DefaultVal;
+			const bool bHasCurrentVal = TEInstanceLinkGetIntValue(Instance, Identifier, TELinkValueCurrent, &CurrentVal, 1) == TEResultSuccess;
+			Variable.SetValue(bHasCurrentVal ? CurrentVal : DefaultVal);
 		}
 		else
 		{
@@ -348,7 +369,9 @@ void FTouchEngineParserUtils::SetDefaultIntValue(TEInstance* Instance, FTouchEng
 		if (Result == TEResultSuccess)
 		{
 			Variable.DefaultValue = DefaultValues;
-			Variable.SetValue(DefaultValues);
+			TArray<int> CurrentValues = DefaultValues;
+			const bool bHasCurrentValues = TEInstanceLinkGetIntValue(Instance, Identifier, TELinkValueCurrent, CurrentValues.GetData(), Variable.Count) == TEResultSuccess;
+			Variable.SetValue(bHasCurrentValues ? CurrentValues : DefaultValues);
 		}
 		else
 		{
@@ -361,8 +384,8 @@ void FTouchEngineParserUtils::SetDefaultStringValue(TEInstance* Instance, FTouch
 {
 	check(Variable.VarType == EVarType::String);
 	check(Variable.VarScope == EVarScope::Input || Variable.VarScope == EVarScope::Parameter);
-	const auto AnsiString = StringCast<ANSICHAR>(*Variable.VarIdentifier);
-	const char* Identifier = AnsiString.Get();
+	const UE::TouchEngine::FTouchUTF8String IdentifierUTF8(Variable.VarIdentifier);
+	const char* Identifier = IdentifierUTF8.Get();
 
 	if (!Variable.bIsArray)
 	{
@@ -375,7 +398,7 @@ void FTouchEngineParserUtils::SetDefaultStringValue(TEInstance* Instance, FTouch
 			Variable.VarIntent = EVarIntent::DropDown;
 			for (int i = 0; i < ChoiceValues->count; i++)
 			{
-				Variable.DropDownData.Add({i, ChoiceValues->strings[i], ChoiceLabels->strings[i]});
+				Variable.DropDownData.Add({i, FString(UTF8_TO_TCHAR(ChoiceValues->strings[i])), FString(UTF8_TO_TCHAR(ChoiceLabels->strings[i]))});
 			}
 		}
 
@@ -385,7 +408,9 @@ void FTouchEngineParserUtils::SetDefaultStringValue(TEInstance* Instance, FTouch
 		{
 			FString DefaultStr{UTF8_TO_TCHAR(DefaultVal->string)};
 			Variable.DefaultValue = DefaultStr;
-			Variable.SetValue(DefaultStr);
+			TouchObject<TEString> CurrentVal;
+			const bool bHasCurrentVal = TEInstanceLinkGetStringValue(Instance, Identifier, TELinkValueCurrent, CurrentVal.take()) == TEResultSuccess && CurrentVal;
+			Variable.SetValue(bHasCurrentVal ? FString(UTF8_TO_TCHAR(CurrentVal->string)) : DefaultStr);
 		}
 		else if (Result != TEResultNoMatchingEntity)
 		{
@@ -438,8 +463,8 @@ void FTouchEngineParserUtils::SetDefaultTextureValue(TEInstance* Instance, FTouc
 {
 	check(Variable.VarType == EVarType::Texture);
 	check(Variable.VarScope == EVarScope::Input || Variable.VarScope == EVarScope::Parameter);
-	const auto AnsiString = StringCast<ANSICHAR>(*Variable.VarIdentifier);
-	const char* Identifier = AnsiString.Get();
+	const UE::TouchEngine::FTouchUTF8String IdentifierUTF8(Variable.VarIdentifier);
+	const char* Identifier = IdentifierUTF8.Get();
 
 	if (Variable.VarScope == EVarScope::Input)
 	{
@@ -454,8 +479,8 @@ void FTouchEngineParserUtils::SetDefaultCHOPValue(TEInstance* Instance, FTouchEn
 {
 	check(Variable.VarType == EVarType::CHOP);
 	check(Variable.VarScope == EVarScope::Input || Variable.VarScope == EVarScope::Parameter);
-	const auto AnsiString = StringCast<ANSICHAR>(*Variable.VarIdentifier);
-	const char* Identifier = AnsiString.Get();
+	const UE::TouchEngine::FTouchUTF8String IdentifierUTF8(Variable.VarIdentifier);
+	const char* Identifier = IdentifierUTF8.Get();
 
 	TouchObject<TEFloatBuffer> Buf;
 	const TEResult LinkResult = TEInstanceLinkGetFloatBufferValue(Instance, Identifier, TELinkValueDefault, Buf.take());

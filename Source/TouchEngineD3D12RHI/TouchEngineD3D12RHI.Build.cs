@@ -52,10 +52,6 @@ public class TouchEngineD3D12RHI : ModuleRules
 			"dxguid.lib"
 		});
 
-		if (Target.Version.MajorVersion == 5 && Target.Version.MinorVersion < 4)
-		{
-			AddEngineThirdPartyPrivateStaticDependencies(Target, "IntelMetricsDiscovery");
-		}
 		AddEngineThirdPartyPrivateStaticDependencies(Target, "IntelExtensionsFramework");
 		
 		AddEngineThirdPartyPrivateStaticDependencies(Target, "NVAftermath");

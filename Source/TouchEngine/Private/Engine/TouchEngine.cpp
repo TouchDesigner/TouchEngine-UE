@@ -27,6 +27,7 @@
 #include "Engine/TEDebug.h"
 #include "Util/TouchFrameCooker.h"
 #include "Util/TouchHelpers.h"
+#include "Util/TouchUTF8String.h"
 #include "Misc/Paths.h"
 
 #define LOCTEXT_NAMESPACE "FTouchEngine"
@@ -181,6 +182,11 @@ namespace UE::TouchEngine
 	void FTouchEngine::Unload_GameThread()
 	{
 		SharedCleanUp();
+		if (TouchResources.VariableManager)
+		{
+			// A texture still being exported on the render thread must not be set on the unloaded file. The next load makes a new VariableManager.
+			TouchResources.VariableManager->ClearSavedData();
+		}
 		
 		if (TouchResources.TouchEngineInstance)
 		{
@@ -295,11 +301,11 @@ namespace UE::TouchEngine
 		return false;
 	}
 
-	bool FTouchEngine::CheckIfCookTimedOut_GameThread(double CookTimeoutInSeconds)
+	bool FTouchEngine::CheckIfCookTimedOut_GameThread(double CookTimeoutInSeconds, double FirstCookTimeoutInSeconds)
 	{
 		if (LoadState_GameThread == ELoadState::Ready && TouchResources.FrameCooker)
 		{
-			return TouchResources.FrameCooker->CheckIfCookTimedOut_GameThread(CookTimeoutInSeconds);
+			return TouchResources.FrameCooker->CheckIfCookTimedOut_GameThread(CookTimeoutInSeconds, FirstCookTimeoutInSeconds);
 		}
 		return false;
 	}
@@ -521,8 +527,23 @@ namespace UE::TouchEngine
 				*TEResultToString(SetFrameResult)
 			);
 
+			// The next load skips this setup when there is an instance, so an instance that is not fully set up must not be kept
+			auto DiscardInstance = [this]()
+			{
+				// Destroyed in the reverse order, and outside the lock: releasing the instance can send callbacks, which take the lock and use the hazard pointer
+				TSharedPtr<FTouchEngineHazardPointer> HazardPointer;
+				TSharedPtr<FTouchResourceProvider> ResourceProvider;
+				TouchObject<TEInstance> Instance;
+
+				FScopeLock Lock(&TouchResourcesLock);
+				HazardPointer = MoveTemp(TouchResources.HazardPointer);
+				ResourceProvider = MoveTemp(TouchResources.ResourceProvider);
+				Instance = MoveTemp(TouchResources.TouchEngineInstance);
+			};
+
 			if (!OutputResultAndCheckForError_GameThread(SetFrameResult, TEXT("Unable to set frame rate")))
 			{
+				DiscardInstance();
 				return false;
 			}
 			
@@ -536,6 +557,7 @@ namespace UE::TouchEngine
 
 			if (!OutputResultAndCheckForError_GameThread(GraphicsContextResult, TEXT("Unable to associate graphics Context")))
 			{
+				DiscardInstance();
 				return false;
 			}
 		}
@@ -545,8 +567,8 @@ namespace UE::TouchEngine
 		TouchResources.ResourceProvider->ConfigureInstance(TouchResources.TouchEngineInstance);
 
 		const bool bLoadTox = !InToxPath.IsEmpty();
-		const auto PathAnsiString = StringCast<ANSICHAR>(*InToxPath);
-		const char* Path = bLoadTox ? PathAnsiString.Get() : nullptr;
+		const FTouchUTF8String PathUTF8(InToxPath);
+		const char* Path = bLoadTox ? PathUTF8.Get() : nullptr;
 		// Set different error message depending on intent
 		const FString ErrorMessage = bLoadTox 
 			? FString::Printf(TEXT("Unable to configure TouchEngine with tox file '%s'"), *InToxPath)
@@ -554,9 +576,9 @@ namespace UE::TouchEngine
 		
 		ConfiguredTimeMode = TimeMode;
 		const TEResult ConfigurationResult = TEInstanceConfigure(TouchResources.TouchEngineInstance, Path, ConfiguredTimeMode);
-		UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceConfigure(TEInstance: '%p', path: '%hs', mode: '%s') [Thread: '%s'] => Returned:  '%s'"),
+		UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceConfigure(TEInstance: '%p', path: '%s', mode: '%s') [Thread: '%s'] => Returned:  '%s'"),
 			TouchResources.TouchEngineInstance.get(),
-			Path,
+			*InToxPath,
 			TimeMode == TETimeInternal ? TEXT("TimeInternal") : TEXT("TimeExternal"),
 			*UE::TouchEngine::GetCurrentThreadStr(),
 			*TEResultToString(ConfigurationResult)
@@ -1021,7 +1043,7 @@ namespace UE::TouchEngine
 		if (TouchResources.VariableManager)
 		{
 			// We need to clear the inputs and outputs as they might hold references which will stop them from being destroyed
-			TouchResources.VariableManager->ClearSavedData(); //it is safe to call it here as all calls to SetTOPInput would have happened by now
+			TouchResources.VariableManager->ClearSavedData();
 		}
 		
 		FTouchResources KeepAlive;

@@ -101,7 +101,13 @@ public:
 	 * @return Returns true if the frame with the GivenID was cancelled
 	 */
 	bool CancelCurrentFrame_GameThread(int64 FrameID, ECookFrameResult CookFrameResult = ECookFrameResult::Cancelled);
-	bool CheckIfCookTimedOut_GameThread(double CookTimeoutInSeconds);
+	/**
+	 * Cancels the cook in progress if it has been running for too long
+	 * @param CookTimeoutInSeconds How long a cook can take
+	 * @param FirstCookTimeoutInSeconds How long the first cook after a load can take. Ignored if shorter than CookTimeoutInSeconds
+	 * @return Returns true if a cook was cancelled
+	 */
+	bool CheckIfCookTimedOut_GameThread(double CookTimeoutInSeconds, double FirstCookTimeoutInSeconds);
 
 	TSharedRef<UE::TouchEngine::FTouchEngine> Engine;
 };

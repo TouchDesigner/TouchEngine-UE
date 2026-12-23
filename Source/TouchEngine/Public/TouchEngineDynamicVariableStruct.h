@@ -40,53 +40,71 @@ class UTouchEngineInfo;
 enum class ECheckBoxState : uint8;
 struct FTouchEngineCHOP;
 
-/*
-* possible intents of dynamic variables based on TEScope
-*/
+/** What a TouchEngine variable is in the tox file. Based on TEScope and TELinkDomain. */
 UENUM(meta = (NoResetToDefault))
 enum class EVarScope
 {
+	/** Not known yet */
 	NotSet = 0,
+	/** An In operator (In CHOP, In DAT or In TOP) */
 	Input,
+	/** An Out operator (Out CHOP, Out DAT or Out TOP) */
 	Output,
+	/** A custom parameter */
 	Parameter,
 	Max				UMETA(Hidden)
 };
 
-/*
-* possible variable types of dynamic variables based on TEParameterType
-*/
+/** The type of the value of a TouchEngine variable. Based on TELinkType. */
 UENUM(meta = (NoResetToDefault))
 enum class EVarType
 {
+	/** Not known yet, or a type that the plugin does not support */
 	NotSet = 0,
+	/** A toggle or a pulse */
 	Bool,
+	/** An integer, several integers, or the index of the selected entry of a menu */
 	Int,
+	/** A float, or several floats. This is the type of all the float parameters. */
 	Double,
+	/** Not used by TouchEngine for now */
 	Float,
+	/** A CHOP */
 	CHOP,
+	/** A string, or a DAT */
 	String,
+	/** A TOP */
 	Texture,
+	/** A page of parameters, or a block of a sequence. It holds other parameters and has no value. */
 	Group,
+	/** A sequence of parameters. It holds a group for each of its blocks and has no value. */
 	Sequence,
 	Max				UMETA(Hidden)
 };
 
-/*
-* possible intents of dynamic variables based on TEParameterIntent
-*/
+/** What the value of a TouchEngine variable is for, which decides how the Details panel shows it. Based on TELinkIntent. */
 UENUM(meta = (NoResetToDefault))
 enum class EVarIntent
 {
+	/** Nothing in particular */
 	NotSet = 0,
+	/** The entry of a menu */
 	DropDown,
+	/** A color, RGB or RGBA */
 	Color,
+	/** A position, XY, XYZ or XYZW */
 	Position,
+	/** A width and a height */
 	Size,
+	/** Texture coordinates, UV or UVW */
 	UVW,
+	/** The path of a file */
 	FilePath,
+	/** The path of a folder */
 	DirectoryPath,
+	/** A toggle that is only on while it is held down */
 	Momentary,
+	/** A pulse: it is triggered each time it is set to true, and goes back to false by itself */
 	Pulse,
 	Max				UMETA(Hidden)
 };
@@ -112,6 +130,10 @@ private:
 	TArray<float> ChannelsAppended;
 };
 
+/**
+ * The value of a DAT output: a table of text. Get one with Get TouchEngine Output.
+ * Rows and columns are counted from 0. A DAT that holds text and not a table has a single cell.
+ */
 UCLASS(BlueprintType, meta = (DisplayName = "TouchEngine DAT"))
 class TOUCHENGINE_API UTouchEngineDAT : public UObject
 {
@@ -120,26 +142,60 @@ class TOUCHENGINE_API UTouchEngineDAT : public UObject
 
 public:
 
+	/** The number of columns in the table */
 	UPROPERTY(BlueprintReadOnly, Category = "Properties")
 	int32 NumColumns;
+	/** The number of rows in the table */
 	UPROPERTY(BlueprintReadOnly, Category = "Properties")
 	int32 NumRows;
 
+	/**
+	 * Returns a row of the table, as one string for each column.
+	 * @param Row The index of the row, from 0
+	 * @return The cells of the row, or an empty array if there is no such row
+	 */
 	UFUNCTION(BlueprintCallable, Category = "TouchEngine|DAT")
 	TArray<FString> GetRow(int32 Row);
 
+	/**
+	 * Returns the first row whose first cell holds the given name, as one string for each column.
+	 * @param RowName The text of the first cell of the row
+	 * @return The cells of the row, the first one included, or an empty array if there is no such row
+	 */
 	UFUNCTION(BlueprintCallable, Category = "TouchEngine|DAT")
 	TArray<FString> GetRowByName(const FString& RowName);
 
+	/**
+	 * Returns a column of the table, as one string for each row.
+	 * @param Column The index of the column, from 0
+	 * @return The cells of the column, or an empty array if there is no such column
+	 */
 	UFUNCTION(BlueprintCallable, Category = "TouchEngine|DAT")
 	TArray<FString> GetColumn(int32 Column);
 
+	/**
+	 * Returns the first column whose first cell holds the given name, as one string for each row.
+	 * @param ColumnName The text of the first cell of the column
+	 * @return The cells of the column, the first one included, or an empty array if there is no such column
+	 */
 	UFUNCTION(BlueprintCallable, Category = "TouchEngine|DAT")
 	TArray<FString> GetColumnByName(const FString& ColumnName);
 
+	/**
+	 * Returns the text of a cell of the table. The column comes first, then the row.
+	 * @param Column The index of the column, from 0
+	 * @param Row The index of the row, from 0
+	 * @return The text of the cell, or an empty string if there is no such cell
+	 */
 	UFUNCTION(BlueprintCallable, Category = "TouchEngine|DAT")
 	FString GetCell(int32 Column, int32 Row);
 
+	/**
+	 * Returns the text of the cell in the column and the row whose first cells hold the given names. The column comes first, then the row.
+	 * @param ColumnName The text of the first cell of the column
+	 * @param RowName The text of the first cell of the row
+	 * @return The text of the cell, or an empty string if there is no such cell
+	 */
 	UFUNCTION(BlueprintCallable, Category = "TouchEngine|DAT")
 	FString GetCellByName(const FString& ColumnName, const FString& RowName);
 
@@ -215,9 +271,10 @@ namespace UE::TouchEngine::DynamicVariable
 	FLinearColor GetClampedValue(const FLinearColor& InValue, const struct FTouchEngineDynamicVariableStruct& DynVar);
 }
 
-/*
-* Dynamic variable - holds a void pointer and functions to cast it correctly
-*/
+/**
+ * A parameter, an input or an output of a tox file, with its value.
+ * In Blueprints, use the Get and Set TouchEngine Parameter, Input and Output nodes to read and write the value.
+ */
 USTRUCT(BlueprintType, meta = (NoResetToDefault))
 struct TOUCHENGINE_API FTouchEngineDynamicVariableStruct
 {
@@ -251,6 +308,7 @@ struct TOUCHENGINE_API FTouchEngineDynamicVariableStruct
 	UPROPERTY(VisibleAnywhere, Category = "Properties")
 	FString ParentIdentifier = FString();
 
+	/** Whether this is a parameter, an input or an output */
 	UPROPERTY(VisibleAnywhere, Category = "Properties")
 	EVarScope VarScope = EVarScope::NotSet;
 
@@ -287,7 +345,7 @@ struct TOUCHENGINE_API FTouchEngineDynamicVariableStruct
 	FVariant UIMin;
 	/* The maximum value of the UI slider for this variable. Retrieved from TELinkValueUIMaximum and is equivalent to the range max in TouchDesigner */
 	FVariant UIMax;
-	/* The maximum value of this variable. Retrieved from TELinkValueDefault and is equivalent to the default value in TouchDesigner */
+	/* The default value of this variable. Retrieved from TELinkValueDefault and is equivalent to the default value in TouchDesigner */
 	FVariant DefaultValue;
 	
 	UPROPERTY() //we need to save if this is an array or not
@@ -297,6 +355,14 @@ struct TOUCHENGINE_API FTouchEngineDynamicVariableStruct
 	UPROPERTY(Transient)
 	bool bNeedBoolReset = false;
 	
+	/**
+	 * Set when an empty value is given on purpose to a CHOP or DAT input, from Blueprint for example, so that the empty value is sent.
+	 * Otherwise an empty value means that the input was never set. It is then not sent, and the In CHOP or In DAT keeps its own content,
+	 * like an input that is not connected in TouchDesigner.
+	 */
+	UPROPERTY(Transient)
+	bool bSendEmptyValue = false;
+
 	/** Used to keep track when the variable was last updated. The value should be -1 if it was never updated, and is only updated in GetOutput / SetFrameLastUpdatedFromNextCookFrame */
 	UPROPERTY(Transient)
 	int64 FrameLastUpdated = -1;
@@ -616,6 +682,7 @@ private:
 	TWeakPtr<UE::TouchEngine::FTouchResourceProvider> WeakTouchResourceProvider;
 
 #if WITH_EDITORONLY_DATA
+	// These only give the Details panel a widget for each type of value. The value itself is in Value.
 	
 	UPROPERTY(EditAnywhere, Category = "Handle Creators", meta = (NoResetToDefault), Transient)
 	FTouchEngineCHOP CHOPProperty;
@@ -826,17 +893,18 @@ DECLARE_MULTICAST_DELEGATE(FTouchOnReset);
 DECLARE_MULTICAST_DELEGATE_OneParam(FTouchOnLoadFailed, const FString&);
 
 /**
- * Holds all input and output variables for an instance of the "UTouchEngineComponentBase" component class.
- * Also holds callbacks from the TouchEngine to get info about when parameters are loaded
+ * The parameters, inputs and outputs of the tox file of a TouchEngine Component. They are created when the tox file is loaded.
  */
 USTRUCT(BlueprintType, meta = (NoResetToDefault))
 struct TOUCHENGINE_API FTouchEngineDynamicVariableContainer
 {
 	GENERATED_BODY()
 
+	/** The parameters and the inputs. The names start with p/ for a parameter, and with i/ for an input. */
 	UPROPERTY(EditAnywhere, meta = (NoResetToDefault, DisplayName = "Input"), Category = "Properties")
 	TArray<FTouchEngineDynamicVariableStruct> DynVars_Input;
 
+	/** The outputs. Their names start with o/. */
 	UPROPERTY(EditAnywhere, meta = (NoResetToDefault, DisplayName = "Output"), Category = "Properties")
 	TArray<FTouchEngineDynamicVariableStruct> DynVars_Output;
 
@@ -854,6 +922,9 @@ struct TOUCHENGINE_API FTouchEngineDynamicVariableContainer
 	 * Used by the editor to decide if a component differs from its Blueprint default (Reset and Apply Instance Changes, saving).
 	 */
 	bool Identical(const FTouchEngineDynamicVariableContainer* Other, uint32 PortFlags) const;
+
+	/** Returns true if this container has the variables that the tox file declares, in the same order, whatever their values */
+	bool HasSameVariables(const TArray<FTouchEngineDynamicVariableStruct>& VariablesIn, const TArray<FTouchEngineDynamicVariableStruct>& VariablesOut) const;
 
 	void SendInputs(UE::TouchEngine::FTouchVariableManager& VariableManager, const FTouchEngineInputFrameData& FrameData);
 	void GetOutputs(const UTouchEngineInfo* EngineInfo);

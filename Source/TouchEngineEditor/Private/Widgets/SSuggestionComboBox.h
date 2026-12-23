@@ -123,6 +123,9 @@ private:
 
 	void HandleOnMenuOpenChanged(bool bOpen);
 
+	/** The text given at construction, usually bound to the value being edited */
+	TAttribute<FText> BoundText;
+
 	// Holds a flag to prevent recursive calls in UI callbacks.
 	bool IgnoreUIUpdate = false;
 

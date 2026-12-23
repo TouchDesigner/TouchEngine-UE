@@ -19,12 +19,14 @@
 #include "Engine/TouchVariables.h"
 
 #include "EdGraphSchema_K2.h"
-#include "Engine/Texture.h"
+#include "Engine/Texture2D.h"
 #include "GraphEditorSettings.h"
 #include "KismetCompiler.h"
 
 #define LOCTEXT_NAMESPACE "TouchK2NodeBase"
 
+
+const FName UTouchK2NodeBase::LegacyNameWarningID { TEXT("LegacyParamNames") };
 
 const FName UTouchK2NodeBase::FPinNames::ParameterName          { TEXT("ParameterName") };
 const FName UTouchK2NodeBase::FPinNames::InputName				{ TEXT("InputName") };
@@ -59,16 +61,41 @@ FLinearColor UTouchK2NodeBase::GetNodeTitleColor() const
 
 FText UTouchK2NodeBase::GetTooltipText() const
 {
-	const FText ClassName{ UTouchBlueprintFunctionLibrary::StaticClass()->GetDisplayNameText() };
-	FFormatNamedArguments ContextArgs;
-	ContextArgs.Add(TEXT("Class"), ClassName);
-	const FText Context { FText::Format(LOCTEXT("NodeTitle_Context", "Target is {Class}"), ContextArgs) };
+	TArray<FText> Lines { GetNodeSummary(), FText::GetEmpty() };
+	for (const FName& PinName : GetDescribedPins())
+	{
+		const FText DisplayName = PinName == FPinNames::TouchEngineComponent
+			? UTouchEngineComponentBase::StaticClass()->GetDisplayNameText()
+			: FText::FromString(FName::NameToDisplayString(PinName.ToString(), false));
+		Lines.Add(FText::Format(LOCTEXT("NodeTooltip_Pin", "{0}: {1}"), DisplayName, GetPinDescription(PinName)));
+	}
+	return FText::Join(FText::FromString(TEXT("\n")), Lines);
+}
 
-	FFormatNamedArguments FullTitleArgs;
-	FullTitleArgs.Add(TEXT("Title"), GetNodeTitle(ENodeTitleType::MenuTitle));
-	FullTitleArgs.Add(TEXT("Context"), Context);
+FText UTouchK2NodeBase::GetKeywords() const
+{
+	return LOCTEXT("Keywords", "TouchEngine TouchDesigner tox value variable CHOP DAT TOP");
+}
 
-	return FText::Format(LOCTEXT("NodeTitle_FullTitle", "{Title}\n\n{Context}"), FullTitleArgs);
+void UTouchK2NodeBase::GetPinHoverText(const UEdGraphPin& Pin, FString& HoverTextOut) const
+{
+	Super::GetPinHoverText(Pin, HoverTextOut);
+
+	const FText Description = GetPinDescription(Pin.PinName);
+	if (!Description.IsEmpty())
+	{
+		HoverTextOut.TrimEndInline();
+		HoverTextOut += TEXT("\n\n") + Description.ToString();
+	}
+}
+
+FText UTouchK2NodeBase::GetPinDescription(const FName& PinName) const
+{
+	if (PinName == FPinNames::TouchEngineComponent)
+	{
+		return LOCTEXT("Pin_Component", "the component that runs the tox file. The tox file has to be loaded: use this node once On Tox Loaded was called, or when Is Running is true.");
+	}
+	return FText::GetEmpty();
 }
 
 FText UTouchK2NodeBase::GetMenuCategory() const
@@ -82,13 +109,49 @@ FName UTouchK2NodeBase::GetCategoryNameChecked(const UEdGraphPin* InPin)
 	return InPin->PinType.PinSubCategory.IsNone() ? InPin->PinType.PinCategory : InPin->PinType.PinSubCategory;
 }
 
-void UTouchK2NodeBase::ValidateLegacyVariableNames(const FName InSourceVar, const FKismetCompilerContext& InCompilerContext, const FString& InNodeTypePrefix) const
+bool UTouchK2NodeBase::WarnIfLegacyName(FKismetCompilerContext& CompilerContext, const FName& NamePinName, const FString& NodePrefix) const
 {
-	const FString VarName = *FindPinChecked(InSourceVar)->DefaultValue;
-	if (VarName.StartsWith("p/") || VarName.StartsWith("i/") || VarName.StartsWith("o/"))
+	const UEdGraphPin* NamePin = FindPinChecked(NamePinName);
+	const FString VarName = NamePin->HasAnyConnections() ? FString() : NamePin->DefaultValue; // A connected name is only known, and reported, when it is used
+	const bool bIsParameter = VarName.StartsWith(TEXT("p/"));
+	const bool bIsInput = VarName.StartsWith(TEXT("i/"));
+	const bool bIsOutput = VarName.StartsWith(TEXT("o/"));
+	if (!bIsParameter && !bIsInput && !bIsOutput)
 	{
-		InCompilerContext.MessageLog.Warning("LegacyParamNames", *FString::Printf(TEXT("%s - Prefix is no longer required for Touch Variables.\nReplace with a matching Parameter/Input/Output node"), *VarName));
+		return false;
 	}
+
+	const FText Prefix = FText::FromString(VarName.Left(2));
+	const FText CleanName = FText::FromString(VarName.RightChop(2));
+	FText Message;
+	if (VarName.StartsWith(NodePrefix))
+	{
+		Message = FText::Format(LOCTEXT("LegacyNameSameNode", "@@: names that start with \"{0}\" are deprecated. Use the name \"{1}\" instead."), Prefix, CleanName);
+	}
+	else
+	{
+		const bool bIsSetter = FindPinChecked(FPinNames::Value)->Direction == EGPD_Input;
+		const FText NodeTitle = bIsOutput ? LOCTEXT("LegacyName_GetOutput", "Get TouchEngine Output")
+			: bIsParameter ? (bIsSetter ? LOCTEXT("LegacyName_SetParameter", "Set TouchEngine Parameter") : LOCTEXT("LegacyName_GetParameter", "Get TouchEngine Parameter"))
+			: (bIsSetter ? LOCTEXT("LegacyName_SetInput", "Set TouchEngine Input") : LOCTEXT("LegacyName_GetInput", "Get TouchEngine Input"));
+		Message = FText::Format(LOCTEXT("LegacyNameOtherNode", "@@: names that start with \"{0}\" are deprecated. Use the node {2} with the name \"{1}\" instead."), Prefix, CleanName, NodeTitle);
+	}
+	CompilerContext.MessageLog.Warning(LegacyNameWarningID, *Message.ToString(), this);
+	return true;
+}
+
+void UTouchK2NodeBase::ValidateComponentPin(FKismetCompilerContext& CompilerContext) const
+{
+	if (!FindPinChecked(FPinNames::TouchEngineComponent)->HasAnyConnections())
+	{
+		CompilerContext.MessageLog.Error(*LOCTEXT("ComponentPinNotConnected", "@@: connect a TouchEngine Component to the node.").ToString(), this);
+	}
+}
+
+void UTouchK2NodeBase::ResetValuePinType(UEdGraphPin* ValuePin)
+{
+	ValuePin->PinType.ResetToDefaults();
+	ValuePin->PinType.PinCategory = UEdGraphSchema_K2::PC_Wildcard;
 }
 
 void UTouchK2NodeBase::ReportInvalidValuePin(FKismetCompilerContext& CompilerContext, UEdGraphPin* ValuePin)
@@ -125,7 +188,7 @@ bool UTouchK2NodeBase::IsConnectionDisallowed(const UEdGraphPin* MyPin, const UE
 
 bool UTouchK2NodeBase::IsCHOPInputStruct(const UEdGraphPin* Pin)
 {
-	if (!Pin || Pin->PinType.PinCategory != UEdGraphSchema_K2::PC_Struct)
+	if (!Pin || Pin->PinType.PinCategory != UEdGraphSchema_K2::PC_Struct || Pin->PinType.ContainerType != EPinContainerType::None)
 	{
 		return false;
 	}
@@ -138,10 +201,31 @@ bool UTouchK2NodeBase::IsPinCategoryValid(const UEdGraphPin* Pin) const
 {
 	const FName PinCategory = Pin->PinType.PinCategory;
 
+	// There is a setter and a getter for arrays of these types only, and none for sets and maps
+	const bool bIsSupportedArray = Pin->PinType.ContainerType == EPinContainerType::Array
+		&& (PinCategory == UEdGraphSchema_K2::PC_Real || PinCategory == UEdGraphSchema_K2::PC_Int || PinCategory == UEdGraphSchema_K2::PC_String);
+	if (Pin->PinType.ContainerType != EPinContainerType::None && !bIsSupportedArray)
+	{
+		return false;
+	}
+
+	if (PinCategory == UEdGraphSchema_K2::PC_Object)
+	{
+		// Any class of texture can be set. The getters return a Texture 2D or a Texture, which only fits a pin of that class or of one of its parents.
+		const UEdGraphPin* ValuePin = FindPin(FPinNames::Value);
+		const UClass* PinClass = Cast<UClass>(Pin->PinType.PinSubCategoryObject.Get()); // null if the class was deleted or unloaded
+		if (!PinClass)
+		{
+			return false;
+		}
+		return ValuePin && ValuePin->Direction == EGPD_Input
+			? PinClass->IsChildOf<UTexture>()
+			: PinClass == UTexture2D::StaticClass() || UTexture::StaticClass()->IsChildOf(PinClass);
+	}
+
 	if (PinCategory == UEdGraphSchema_K2::PC_Real)
 	{
 		// In case of call we need to call the function one more time but with subcategory
-		// It supports all containers EPinContainerType	Array, Set, Map
 		if (const FName PinSubCategory = Pin->PinType.PinSubCategory; !PinSubCategory.IsNone())
 		{
 			return IsPinCategoryValidInternal(Pin, PinSubCategory);
@@ -151,21 +235,11 @@ bool UTouchK2NodeBase::IsPinCategoryValid(const UEdGraphPin* Pin) const
 	return IsPinCategoryValidInternal(Pin, PinCategory);
 }
 
-UEdGraphPin* UTouchK2NodeBase::CreateTouchComponentPin(const FText& Tooltip)
+UEdGraphPin* UTouchK2NodeBase::CreateTouchComponentPin()
 {
 	UEdGraphPin* InObjectPin = CreatePin(EGPD_Input, UEdGraphSchema_K2::PC_Object, UTouchEngineComponentBase::StaticClass(), FPinNames::TouchEngineComponent);
 	if (ensure(InObjectPin))
 	{
-		// Format tooltip to add the type of object the pin expects
-		const static FText PinTypeDescription{ FText::FormatOrdered(
-				LOCTEXT("ComponentPinTypeDesc", "{0} Object Reference"),
-				UTouchEngineComponentBase::StaticClass()->GetDisplayNameText()
-			)};
-		FFormatNamedArguments Args;
-		Args.Add(TEXT("Tooltip"), Tooltip);
-		Args.Add(TEXT("PinDescription"), PinTypeDescription);
-		InObjectPin->PinToolTip = FText::Format(LOCTEXT("ObjPinTooltip", "{Tooltip}\n{PinDescription}"), Args).ToString();
-
 		// Workaround to prevent 'TouchEngine' from becoming 'Touch Engine'.
 		// We override the GetPinNameOverride function and use the PinFriendlyName there.
 		// We have to set bAllowFriendlyName to false to prevent UEdGraphSchema_K2::GetPinDisplayName
@@ -193,15 +267,7 @@ bool UTouchK2NodeBase::IsPinCategoryValidInternal(const UEdGraphPin* InPin, cons
 	{
 		return true;
 	}
-	if (InPinCategory == UEdGraphSchema_K2::PC_Object)
-	{
-		const UClass* PinClass = Cast<UClass>(InPin->PinType.PinSubCategoryObject.Get()); // null if the class was deleted or unloaded
-		if (PinClass && (PinClass->IsChildOf<UTexture>() || UTexture::StaticClass()->IsChildOf(PinClass)))
-		{
-			return true;
-		}
-	}
-	else if (InPinCategory == UEdGraphSchema_K2::PC_Struct)
+	if (InPinCategory == UEdGraphSchema_K2::PC_Struct)
 	{
 		if (const UObject* PinSubCategoryObject = InPin->PinType.PinSubCategoryObject.Get())
 		{

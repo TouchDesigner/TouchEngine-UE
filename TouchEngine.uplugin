@@ -31,7 +31,10 @@
 		{
 			"Name": "TouchEngineEditor",
 			"Type": "UncookedOnly",
-			"LoadingPhase": "PreDefault"
+			"LoadingPhase": "PreDefault",
+			"PlatformAllowList": [
+				"Win64"
+			]
 		},
 		{
 			"Name": "TouchEngineD3D12RHI",

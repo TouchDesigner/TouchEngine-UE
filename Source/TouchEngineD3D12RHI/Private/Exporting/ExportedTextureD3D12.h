@@ -32,6 +32,7 @@ namespace UE::TouchEngine::D3DX12
 		FExportedTextureD3D12(const TSharedRef<FTouchTextureExporterD3D12>& InExporter, const TSharedRef<FTouchFenceCache::FFenceData>& InCopyCompletedFence);
 
 		virtual bool EnqueueTextureCopy(UTexture* SrcTexture) override;
+		/** Makes the TouchEngine texture for the shared resource the first time it is exported, and keeps it for the next exports */
 		bool ShareTexture_RenderThread(const TSharedRef<FTextureShareD3D12SharedResourceSecurityAttributes>& SharedResourceSecurityAttributes);
 
 	private:

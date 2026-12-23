@@ -71,6 +71,8 @@ namespace UE::TouchEngine
 		FTouchDATFull GetTableOutput(const FString& Identifier) const;
 		TArray<FString> GetCHOPChannelNames(const FString& Identifier) const;
 
+		/** Returns true if TouchEngine has a value for this CHOP or DAT input. It has none until the first one is sent. */
+		bool HasInputValue(const FString& Identifier) const;
 		void SetCHOPInputSingleSample(const FString& Identifier, const FTouchEngineCHOPChannel& CHOPChannel);
 		void SetCHOPInput(const FString& Identifier, const FTouchEngineCHOP& CHOP);
 		TFuture<bool> SetTOPInput(const FString& Identifier, const TSharedPtr<FExportedTouchTexture>& Texture, const FTouchEngineInputFrameData& FrameData);
@@ -84,7 +86,7 @@ namespace UE::TouchEngine
 		void SetFrameLastUpdatedForParameter(const FString& Identifier, int64 FrameID);
 		int64 GetFrameLastUpdatedForParameter(const FString& Identifier);
 
-		/** Empty the saved data. Should be called before trying to close TE to be sure we do not keep hold on any pointer */
+		/** Empty the saved data, and refuse new texture inputs. Should be called before unloading or closing TE to be sure we do not keep hold on any pointer */
 		void ClearSavedData();
 		void ResetTouchEngineInstance() { TouchEngineInstance.reset(); }
 
@@ -104,6 +106,13 @@ namespace UE::TouchEngine
 		TMap<FString, FTouchEngineCHOP> CHOPOutputs;
 		TMap<FName, TouchObject<TETexture>> TOPInputs;
 		FCriticalSection TOPInputsLock;
+		/** Set by ClearSavedData. Guarded by SetTextureLock */
+		bool bAreTOPInputsClosed = false;
+		/**
+		 * Held on the render thread while a texture is given to the instance, so that ClearSavedData cannot run meanwhile. Separate from TOPInputsLock,
+		 * which the game thread takes under the lock of the frame cooker: no lock that is taken there may be held while calling TouchEngine.
+		 */
+		FCriticalSection SetTextureLock;
 		TMap<FName, UTexture2D*> TOPOutputs;
 		FCriticalSection TOPOutputsLock;
 

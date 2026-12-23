@@ -16,8 +16,9 @@
 #include "CoreMinimal.h"
 #include "TouchEngineInputFrameData.generated.h"
 
-USTRUCT(BlueprintType)
-struct FTouchEngineInputFrameData
+/** Identifies a frame, that is one cook of TouchEngine, when it starts. Given by On Start Frame. */
+USTRUCT(BlueprintType, DisplayName = "TouchEngine Input Frame Data")
+struct TOUCHENGINE_API FTouchEngineInputFrameData
 {
 	GENERATED_BODY()
 
@@ -29,8 +30,9 @@ struct FTouchEngineInputFrameData
 	double StartTime = 0.0;
 };
 
-USTRUCT(BlueprintType)
-struct FTouchEngineOutputFrameData
+/** What happened to a frame, that is one cook of TouchEngine, once it is done. Given by On End Frame. */
+USTRUCT(BlueprintType, DisplayName = "TouchEngine Output Frame Data")
+struct TOUCHENGINE_API FTouchEngineOutputFrameData
 {
 	GENERATED_BODY()
 

@@ -37,7 +37,7 @@ UObject* UToxAssetFactory::FactoryCreateFile(UClass* InClass, UObject* InParent,
 {
 	GEditor->GetEditorSubsystem<UImportSubsystem>()->BroadcastAssetPreImport( this, InClass, InParent, InName, Parms );
 	UToxAsset* ToxAsset = NewObject<UToxAsset>(InParent, InClass, InName, Flags);
-	ToxAsset->SetFilePath(Filename);
+	ToxAsset->SetFilePath(FPaths::ConvertRelativePathToFull(Filename)); // The dialogs give paths relative to the engine binaries
 	GEditor->GetEditorSubsystem<UImportSubsystem>()->BroadcastAssetPostImport(this, ToxAsset);
 
 	bOutOperationCanceled = false;
@@ -61,7 +61,7 @@ void UToxAssetFactory::SetReimportPaths(UObject* Obj, const TArray<FString>& New
 	UToxAsset* ToxAsset = Cast<UToxAsset>(Obj);
 	if (IsValid(ToxAsset) && ensure(NewReimportPaths.Num() == 1))
 	{
-		ToxAsset->SetFilePath(NewReimportPaths[0]);
+		ToxAsset->SetFilePath(FPaths::ConvertRelativePathToFull(NewReimportPaths[0]));
 	}
 }
 

@@ -40,8 +40,14 @@ public:
 	 */
 	virtual FSlateIcon GetIconAndTint(FLinearColor& OutColor) const override;
 	virtual FLinearColor GetNodeTitleColor() const override;
-	/** Implement our own node tooltip text */
+	/**
+	 * Describes the node and each of its pins, from GetNodeSummary and GetPinDescription.
+	 * The pins are part of it because this is the only description that the editor's MCP server gives to agents: it does not send the tooltips of the pins.
+	 */
 	virtual FText GetTooltipText() const override;
+	virtual FText GetKeywords() const override;
+	/** Adds the description of the pin to its name and type */
+	virtual void GetPinHoverText(const UEdGraphPin& Pin, FString& HoverTextOut) const override;
 	//~ End UEdGraphNode implementation
 
 	//~ Begin K2Node implementation
@@ -60,9 +66,33 @@ public:
 	/** Return the name of the category based on input pin */
 	static FName GetCategoryNameChecked(const UEdGraphPin* InPin);
 
-	void ValidateLegacyVariableNames(const FName InSourceVar, const FKismetCompilerContext& InCompilerContext, const FString& InNodeTypePrefix) const;
-
 protected:
+	/** What the node does */
+	virtual FText GetNodeSummary() const { return FText::GetEmpty(); }
+	/** The pins to describe in the tooltip of the node, in order */
+	virtual TArray<FName> GetDescribedPins() const { return {}; }
+	/** What a pin is for. Empty for the pins that need no description, such as the execution pins. */
+	virtual FText GetPinDescription(const FName& PinName) const;
+
+	/** Called from ExpandNode. Reports a compile error if no component is connected. */
+	void ValidateComponentPin(FKismetCompilerContext& CompilerContext) const;
+
+	/**
+	 * Called from ExpandNode. Reports a compile warning if the name starts with "p/", "i/" or "o/", with the node and the name to use instead.
+	 * There was a single node to set and a single node to get before parameters had their own, and the start of the name told what it was for.
+	 * These names still work in every node, but are deprecated.
+	 * @param NamePinName	The pin that holds the name
+	 * @param NodePrefix	The start of the names that this node is for
+	 * @return true if the name is deprecated
+	 */
+	bool WarnIfLegacyName(FKismetCompilerContext& CompilerContext, const FName& NamePinName, const FString& NodePrefix) const;
+
+	/** The ID of the compile warnings about deprecated names. It has to be a FName: a string would be taken for the message. */
+	static const FName LegacyNameWarningID;
+
+	/** Called when the Value pin is disconnected, so it can be connected to any type again */
+	static void ResetValuePinType(UEdGraphPin* ValuePin);
+
 	/**
 	 * Called from ExpandNode when the Value pin is unconnected or of an unsupported type. Reports a compile error that names the problem
 	 * and disconnects the node, instead of leaving it in the execution chain, where the compiler only says "Unexpected node type".
@@ -104,7 +134,7 @@ protected:
 		static const TArray<FName> DefaultParameters;
 	};
 
-	UEdGraphPin* CreateTouchComponentPin(const FText& Tooltip);
+	UEdGraphPin* CreateTouchComponentPin();
 
 private:
 

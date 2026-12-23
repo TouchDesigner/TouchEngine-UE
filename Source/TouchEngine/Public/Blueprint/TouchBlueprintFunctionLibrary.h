@@ -29,7 +29,8 @@ class UTouchEngineDAT;
 class UTouchEngineInfo;
 
 /**
- *
+ * The Blueprint functions that work with the values of TouchEngine: CHOPs and textures.
+ * It also has the functions that the Get and Set TouchEngine Parameter, Input and Output nodes call, one for each type of value.
  */
 UCLASS()
 class TOUCHENGINE_API UTouchBlueprintFunctionLibrary : public UBlueprintFunctionLibrary
@@ -50,7 +51,9 @@ public:
 	static UFunction* FindInputGetterByType(FName InType, bool IsArray, FName StructName);
 
 
-	// Setters for TouchEngine dynamic variables accessed through the TouchEngine Input K2 Node
+	// Setters for TouchEngine dynamic variables accessed through the Set TouchEngine Parameter and Set TouchEngine Input K2 Nodes.
+	// They return false, and log why, if there is no variable of that name or if it is of another type.
+	// Prefix is "p/" for a parameter, "i/" for an input and "o/" for an output. It is ignored if VarName already starts with one of them.
 
 	UFUNCTION(meta = (BlueprintInternalUseOnly = "true"), BlueprintCallable, Category = "TouchEngine")
 	static bool SetFloatByName(UTouchEngineComponentBase* Target, FString VarName, float Value, FString Prefix);
@@ -102,7 +105,8 @@ public:
 	UFUNCTION(meta = (BlueprintInternalUseOnly = "true"), BlueprintCallable, Category = "TouchEngine")
 	static bool SetChopChannelByName(UTouchEngineComponentBase* Target, FString VarName, const FTouchEngineCHOPChannel& Value, FString Prefix);
 
-	// Getters for TouchEngine dynamic variables accessed through the TouchEngine Output K2 Node
+	// Getters for TouchEngine dynamic variables accessed through the Get TouchEngine Output K2 Node.
+	// They also return false when TouchEngine has not given a value to the output yet, which is not logged.
 
 	/**
 	 * @param Value A texture valid for this frame and only until it is updated in a future cook. If you want to keep the texture for longer, see `Keep Frame Texture` 
@@ -126,7 +130,7 @@ public:
 	static bool GetCHOPByName(UTouchEngineComponentBase* Target, FString VarName, FTouchEngineCHOP& Value, int64& FrameLastUpdated, FString Prefix);
 
 
-	// Get latest value given to an input
+	// Get the latest value given to a parameter or an input. Accessed through the Get TouchEngine Parameter and Get TouchEngine Input K2 Nodes
 
 	UFUNCTION(meta = (BlueprintInternalUseOnly = "true"), BlueprintCallable, Category = "TouchEngine")
 	static bool GetFloatInputLatestByName(UTouchEngineComponentBase* Target, FString VarName, float& Value, int64& FrameLastUpdated, FString Prefix);
@@ -180,7 +184,8 @@ public:
 	/**
 	 * Force the recreation of the internal Texture Samplers based on the current value of the Texture Filter, AddressX, AddressY, AddressZ, and MipBias.
 	 * This can be called on any type of textures (even the ones not created by TouchEngine), but it might not work on all types if they have specific implementations.
-	 * Returns true if the operation was successful (the Texture and its resource were valid)
+	 * @param Texture The texture to update, for example one returned by Get TouchEngine Output after its Filter was changed
+	 * @return true if the operation was successful (the Texture and its resource were valid)
 	 */
 	UFUNCTION(BlueprintCallable, Category = "TouchEngine|TOP", meta=(Keywords="Sampler Filter"))
 	static bool RefreshTextureSampler(UTexture* Texture);
@@ -191,13 +196,17 @@ public:
 	 * Helper function that converts a CHOP to a debug string.
 	 * Useful for debugging but can be performance heavy for CHOPs with a lot of Channels and/or Samples.
 	 * Shouldn't be used outside of the debugging context.
+	 * @param InChop The CHOP to describe
+	 * @return The name and the values of each channel
 	 */
 	UFUNCTION(BlueprintPure, meta = (DisplayName = "CHOP To Debug String", CompactNodeTitle = "->", BlueprintAutocast), Category = "TouchEngine|Debug")
 	static FString Conv_TouchEngineCHOPToString(const FTouchEngineCHOP& InChop);
 	/**
-	* Helper function that converts a CHOP Channel to a debug string.
+	 * Helper function that converts a CHOP Channel to a debug string.
 	 * Useful for debugging but can be performance heavy for CHOPs with a lot of Channels and/or Samples.
 	 * Shouldn't be used outside of the debugging context.
+	 * @param InChopChannel The channel to describe
+	 * @return The name and the values of the channel
 	 */
 	UFUNCTION(BlueprintPure, meta = (DisplayName = "CHOP Channel To Debug String", CompactNodeTitle = "->", BlueprintAutocast), Category = "TouchEngine|Debug")
 	static FString Conv_TouchEngineCHOPChannelToString(const FTouchEngineCHOPChannel& InChopChannel);
@@ -205,39 +214,54 @@ public:
 	// FTouchEngineCHOP Functions
 
 	/**
-	 * Check if the FTouchEngineCHOP is valid. An FTouchEngineCHOP is valid when all channels have the same number of samples.
-	 * An FTouchEngineCHOP with no channels or with only empty channels is valid, such as CHOP Outputs from Get TouchEngine Output.
+	 * Checks if a CHOP can be sent with Set TouchEngine Input. A CHOP is valid when all its channels have the same number of samples.
+	 * A CHOP with no channels, or with only empty channels, is valid. The CHOPs returned by Get TouchEngine Output are always valid.
+	 * @param InChop The CHOP to check
+	 * @return true if the CHOP is valid
 	 */
 	UFUNCTION(BlueprintPure, meta = (DisplayName = "Is CHOP Input Valid", CompactNodeTitle = "Is CHOP Input Valid?"), Category = "TouchEngine|CHOP")
 	static bool IsValidCHOP(const FTouchEngineCHOP& InChop);
 
 	/**
-	 * Returns the number of Channels in the FTouchEngineCHOP, equivalent of breaking the FTouchEngineCHOP structure and getting the length of the Channels array.
+	 * Returns the number of channels in a CHOP. Same as breaking the CHOP and getting the length of its Channels array.
+	 * @param InChop The CHOP to read
+	 * @return The number of channels
 	 */
 	UFUNCTION(BlueprintPure, Category = "TouchEngine|CHOP")
 	static int32 GetNumChannels(const FTouchEngineCHOP& InChop);
 	/**
-	 * Returns the number of Samples in the FTouchEngineCHOP, equivalent of breaking the FTouchEngineCHOP structure, getting the first Channel and getting the length of the Values array.
-	 * It is only guaranteed to be the same for each Channel if the FTouchEngineCHOP is valid.
+	 * Returns the number of samples in each channel of a CHOP. Same as getting the length of the Values array of the first channel.
+	 * All the channels only have the same number of samples if the CHOP is valid.
+	 * @param InChop The CHOP to read
+	 * @return The number of samples, or 0 if the CHOP has no channel
 	 */
 	UFUNCTION(BlueprintPure, Category = "TouchEngine|CHOP")
 	static int32 GetNumSamples(const FTouchEngineCHOP& InChop);
 	
 	/**
-	 * Returns the Channel at the given index, equivalent of breaking the FTouchEngineCHOP structure and getting the Channel at the given Index from the Channels array.
+	 * Returns the channel of a CHOP at the given index, from 0. Same as breaking the CHOP and getting an element of its Channels array.
+	 * If there is no such channel, the channel returned has no name and no values.
+	 * @param InChop The CHOP to read
+	 * @param InIndex The index of the channel, from 0
+	 * @param OutChannel The channel
 	 */
 	UFUNCTION(BlueprintPure, Category = "TouchEngine|CHOP")
 	static void GetChannel(UPARAM(Ref) FTouchEngineCHOP& InChop, const int32 InIndex, FTouchEngineCHOPChannel& OutChannel);
 	
 	/**
-	 * Returns the first Channel with the given name if found, equivalent of breaking the FTouchEngineCHOP structure, looping through the Channels array and returning the first one with the matching name.
-	 * @return Returns True if an `FTouchEngineCHOPChannel` with the given Channel Name was found, otherwise false
+	 * Returns the first channel of a CHOP that has the given name.
+	 * The return value is false if there is no such channel. The channel returned then has no name and no values.
+	 * @param InChop The CHOP to read
+	 * @param InChannelName The name of the channel in TouchDesigner, for example tx
+	 * @param OutChannel The channel
+	 * @return true if the CHOP has a channel of that name
 	 */
 	UFUNCTION(BlueprintPure, Category = "TouchEngine|CHOP")
 	static bool GetChannelByName(UPARAM(Ref) FTouchEngineCHOP& InChop, const FString& InChannelName, FTouchEngineCHOPChannel& OutChannel);
 
 	/**
-	 * Remove all the Channels and Samples from the `FTouchEngineCHOP`
+	 * Removes all the channels and samples of a CHOP.
+	 * @param InChop The CHOP to empty
 	 */
 	UFUNCTION(BlueprintCallable, meta = (DisplayName = "CHOP Clear", CompactNodeTitle = "CHOP Clear"), Category = "TouchEngine|CHOP")
 	static void ClearCHOP(UPARAM(Ref) FTouchEngineCHOP& InChop);

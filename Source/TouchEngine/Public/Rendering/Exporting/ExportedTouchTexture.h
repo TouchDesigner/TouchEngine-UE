@@ -70,7 +70,7 @@ namespace UE::TouchEngine
 	protected:
 		void SetTextureRHI_RenderThread(const FTextureRHIRef& SharedTextureRHI);
 		/**
-		 * @param InTouchRepresentation A new TouchEngine texture for the shared resource. Each export creates one.
+		 * @param InTouchRepresentation A new TouchEngine texture for the shared resource. Keep it for as long as the resource is reused, rather than making one for each export.
 		 * @param EventHandle The handle TouchEngine passes to the callback for this representation's events
 		 */
 		void SetTouchRepresentation_RenderThread(TouchObject<TETexture>&& InTouchRepresentation, void* EventHandle, const TFunctionRef<void(const TouchObject<TETexture>&)>& InRegisterTouchCallback);
@@ -101,7 +101,7 @@ namespace UE::TouchEngine
 		FCriticalSection TouchEngineMutex;
 		TOptional<TPromise<FOnTouchReleaseTexture>> ReleasePromise;
 		/**
-		 * The representations TouchEngine has not released yet, by event handle. Every export shares the texture again, and TouchEngine
+		 * The representations TouchEngine has not released yet, by event handle. Usually only one, but if the resource is shared again, TouchEngine
 		 * sends the events of all of them to this object: an event of an older one must not decide for the current one.
 		 * Counted, as Windows can give a new handle the value of one that was just closed, before its Release event arrives.
 		 */

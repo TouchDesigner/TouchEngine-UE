@@ -98,6 +98,8 @@ private:
 
 	/** Handles check box state changed */
 	void HandleChecked(ECheckBoxState InState, FString Identifier);
+	/** Handles a click on the button of a pulse parameter */
+	FReply HandlePulseClicked(FString Identifier);
 	/** Handles value from Numeric Entry box changed */
 	template <typename T>
 	void HandleValueChanged(T InValue, FString Identifier);
@@ -169,7 +171,7 @@ void FTouchEngineDynamicVariableStructDetailsCustomization::HandleValueChanged(T
 		InValue = DynVar->GetClampedValue(InValue);
 		if (!DynVar->HasSameValueT(InValue))
 		{
-			// Typed digits, arrow keys and the mouse wheel change the value here, before any commit. A slider drag has already
+			// Typed digits and arrow keys change the value here, before any commit. A slider drag has already
 			// saved the old value in OnBeginSliderMovement. Save it now otherwise, so the commit records the change as one edit.
 			if (!GetPreviousValueFor(Identifier))
 			{
@@ -322,6 +324,7 @@ FDetailWidgetRow& FTouchEngineDynamicVariableStructDetailsCustomization::Generat
 			.OnValueChanged(SNumericEntryBox<T>::FOnValueChanged::CreateSP(this, &FTouchEngineDynamicVariableStructDetailsCustomization::HandleValueChanged<T>, DynVar->VarIdentifier))
 			.OnBeginSliderMovement(FSimpleDelegate::CreateSP(this, &FTouchEngineDynamicVariableStructDetailsCustomization::SetPreviousValue, DynVar->VarIdentifier))
 			.AllowSpin(UIMinValue.IsSet() && UIMaxValue.IsSet())
+			.AllowWheel(false) // The wheel changes the value without committing it: it would be neither saved nor undoable
 			.MinValue(ClampMinValue)
 			.MinSliderValue(UIMinValue)
 			.MaxValue(ClampMaxValue)
@@ -419,6 +422,7 @@ IDetailGroup& FTouchEngineDynamicVariableStructDetailsCustomization::GenerateNum
 				.OnValueChanged(SNumericEntryBox<T>::FOnValueChanged::CreateSP(this, &FTouchEngineDynamicVariableStructDetailsCustomization::HandleValueChangedWithIndex<T>, i, DynVar->VarIdentifier))
 				.OnBeginSliderMovement(FSimpleDelegate::CreateSP(this, &FTouchEngineDynamicVariableStructDetailsCustomization::SetPreviousValue, DynVar->VarIdentifier))
 				.AllowSpin(true)
+				.AllowWheel(false) // See GenerateNumericInputForProperty
 				// We actually NEED this to have this to true. There is an issue in SNumericEntryBox<>::GetCachedString which might lead to the internal data and
 				// displayed data to get disconnected on undo. This issue does not appear with AllowSpin(true) because the value is then re-cached on Tick
 				.MinValue(ClampMinValue)
@@ -440,6 +444,7 @@ IDetailGroup& FTouchEngineDynamicVariableStructDetailsCustomization::GenerateNum
 				.OnValueChanged(SNumericEntryBox<T>::FOnValueChanged::CreateSP(this, &FTouchEngineDynamicVariableStructDetailsCustomization::HandleValueChangedWithIndex<T>, i, DynVar->VarIdentifier))
 				.OnBeginSliderMovement(FSimpleDelegate::CreateSP(this, &FTouchEngineDynamicVariableStructDetailsCustomization::SetPreviousValue, DynVar->VarIdentifier))
 				.AllowSpin(true)
+				.AllowWheel(false) // See GenerateNumericInputForProperty
 				// We actually NEED this to have this to true. There is an issue in SNumericEntryBox<>::GetCachedString which might lead to the internal data and
 				// displayed data to get disconnected on undo. This issue does not appear with AllowSpin(true) because the value is then re-cached on Tick
 				.MinValue(ClampMinValue)

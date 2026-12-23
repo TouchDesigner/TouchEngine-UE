@@ -68,9 +68,9 @@ bool UTouchEngineInfo::CancelCurrentFrame_GameThread(int64 FrameID, ECookFrameRe
 	return Engine->CancelCurrentFrame_GameThread(FrameID, CookFrameResult);
 }
 
-bool UTouchEngineInfo::CheckIfCookTimedOut_GameThread(double CookTimeoutInSeconds)
+bool UTouchEngineInfo::CheckIfCookTimedOut_GameThread(double CookTimeoutInSeconds, double FirstCookTimeoutInSeconds)
 {
-	return Engine->CheckIfCookTimedOut_GameThread(CookTimeoutInSeconds);
+	return Engine->CheckIfCookTimedOut_GameThread(CookTimeoutInSeconds, FirstCookTimeoutInSeconds);
 }
 
 TFuture<UE::TouchEngine::FTouchLoadResult> UTouchEngineInfo::LoadTox(const FString& AbsolutePath, UTouchEngineComponentBase* Component, double TimeoutInSeconds)

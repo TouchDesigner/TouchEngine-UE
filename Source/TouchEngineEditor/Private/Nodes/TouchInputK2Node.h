@@ -18,9 +18,7 @@
 #include "TouchK2NodeBase.h"
 #include "TouchInputK2Node.generated.h"
 
-/**
- *
- */
+/** Blueprint node: sends a value to an input of the tox file: an In CHOP, In DAT or In TOP operator */
 UCLASS()
 class TOUCHENGINEEDITOR_API UTouchInputK2Node : public UTouchK2NodeBase
 {
@@ -76,6 +74,9 @@ public:
 	//~ End K2Node implementation
 	
 	//~ Begin UTouchK2NodeBase implementation
+	virtual FText GetNodeSummary() const override;
+	virtual TArray<FName> GetDescribedPins() const override;
+	virtual FText GetPinDescription(const FName& PinName) const override;
 	virtual bool IsPinCategoryValid(const UEdGraphPin* Pin) const override;
 	//~ End UTouchK2NodeBase implementation
 

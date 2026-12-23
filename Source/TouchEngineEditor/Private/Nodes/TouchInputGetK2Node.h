@@ -17,9 +17,7 @@
 #include "TouchK2NodeBase.h"
 #include "TouchInputGetK2Node.generated.h"
 
-/**
- *
- */
+/** Blueprint node: gets the value that was last sent to an input of the tox file */
 UCLASS()
 class TOUCHENGINEEDITOR_API UTouchInputGetK2Node : public UTouchK2NodeBase
 {
@@ -60,6 +58,9 @@ public:
 	//~ End K2Node implementation
 
 	//~ Begin UTouchK2NodeBase implementation
+	virtual FText GetNodeSummary() const override;
+	virtual TArray<FName> GetDescribedPins() const override;
+	virtual FText GetPinDescription(const FName& PinName) const override;
 	virtual bool IsPinCategoryValid(const UEdGraphPin* Pin) const override;
 	//~ End UTouchK2NodeBase implementation
 };

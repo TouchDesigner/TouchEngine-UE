@@ -25,6 +25,7 @@ void SSuggestionComboBox::Construct(const FArguments& InArgs)
 	OnTextCommitted = InArgs._OnTextCommitted;
 	OnGenerateWidget = InArgs._OnGenerateWidget;
 	OnMenuOpenChanged = InArgs._OnMenuOpenChanged;
+	BoundText = InArgs._Text;
 
 	FocusChangingHandle = FSlateApplication::Get().OnFocusChanging().AddSP(this, &SSuggestionComboBox::OnGlobalFocusChanging);
 
@@ -67,9 +68,8 @@ SSuggestionComboBox::~SSuggestionComboBox()
 
 void SSuggestionComboBox::SetText(const TAttribute<FText>& InNewText)
 {
-	IgnoreUIUpdate = true;
+	const TGuardValue<bool> Guard(IgnoreUIUpdate, true);
 	TextBox->SetText(InNewText);
-	IgnoreUIUpdate = false;
 }
 
 void SSuggestionComboBox::FocusTextBox() const
@@ -115,7 +115,12 @@ FReply SSuggestionComboBox::OnKeyDown(const FGeometry& MyGeometry, const FKeyEve
 
 void SSuggestionComboBox::HandleTextBoxTextChanged(const FText& InText)
 {
-	SetText(InText);
+	// While the user types, the typed text replaces the bound one: TextBox->GetText returns the bound text otherwise.
+	// HandleTextBoxTextCommitted binds it again. The text also changes here when the bound value does, after an undo for example.
+	if (!IgnoreUIUpdate && TextBox->HasKeyboardFocus())
+	{
+		SetText(InText);
+	}
 	OnTextChanged.ExecuteIfBound(InText);
 	RefreshOptions(InText);
 }
@@ -123,6 +128,10 @@ void SSuggestionComboBox::HandleTextBoxTextChanged(const FText& InText)
 void SSuggestionComboBox::HandleTextBoxTextCommitted(const FText& InText, ETextCommit::Type CommitInfo)
 {
 	OnTextCommitted.ExecuteIfBound(InText, CommitInfo);
+	if (BoundText.IsBound())
+	{
+		SetText(BoundText); // Shows the committed value, and follows its later changes
+	}
 	if (!IgnoreUIUpdate)
 	{
 		IgnoreUIUpdate = true;

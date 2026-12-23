@@ -211,16 +211,14 @@ bool UTouchEngineSubsystem::HasFailedLoad(const UToxAsset* ToxAsset) const
 	}
 	
 	const TOptional<FString> AbsolutePath = Private::GetAbsoluteToxPathIfExists(ToxAsset);
-	if (AbsolutePath.IsSet())
+	if (!AbsolutePath.IsSet())
 	{
-		const FTouchLoadResult* LoadResult = CachedFileData.Find(AbsolutePath.GetValue());
-		if (LoadResult)
-		{
-			return LoadResult->IsFailure();
-		}
+		return true; // This path is reached if the user creates an Empty Tox asset with a blank path (or if the path is invalid)
 	}
 
-	return true; // This path is reached if the user creates an Empty Tox asset with a blank path (or if the path is invalid)
+	// A file that was not loaded yet, or that is loading, has not failed
+	const FTouchLoadResult* LoadResult = CachedFileData.Find(AbsolutePath.GetValue());
+	return LoadResult && LoadResult->IsFailure();
 }
 
 void UTouchEngineSubsystem::CacheLoadedDataFromComponent(UToxAsset* ToxAsset, const UE::TouchEngine::FTouchLoadResult& LoadResult)

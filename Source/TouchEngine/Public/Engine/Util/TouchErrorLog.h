@@ -100,6 +100,8 @@ namespace UE::TouchEngine
 
 		static FMessageLog CreateMessageLog();
 		bool bWasLogOpened = false;
+		/** Whether the pop-up that tells about new warnings was shown since the tox file was loaded. One is enough: it only opens the log. */
+		bool bWasWarningNotified = false;
 
 		/** List of errors already triggered to not trigger them again. Messages are added from any thread. */
 		TSet<FLogData> TriggeredErrors;

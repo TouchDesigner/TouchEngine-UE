@@ -17,9 +17,7 @@
 #include "TouchK2NodeBase.h"
 #include "TouchParameterGetK2Node.generated.h"
 
-/**
- *
- */
+/** Blueprint node: gets the current value of a custom parameter of the tox file */
 UCLASS()
 class TOUCHENGINEEDITOR_API UTouchParameterGetK2Node : public UTouchK2NodeBase
 {
@@ -58,4 +56,10 @@ public:
 	/** Called when the connection list of one of the pins of this node is changed in the editor, after the pin has had it's literal cleared */
 	virtual void NotifyPinConnectionListChanged(UEdGraphPin* Pin) override;
 	//~ End K2Node implementation
+
+	//~ Begin UTouchK2NodeBase implementation
+	virtual FText GetNodeSummary() const override;
+	virtual TArray<FName> GetDescribedPins() const override;
+	virtual FText GetPinDescription(const FName& PinName) const override;
+	//~ End UTouchK2NodeBase implementation
 };

@@ -118,9 +118,9 @@ namespace UE::TouchEngine
 		case EErrorType::VariableTypeMismatch: Message = TEXT("Data passed to the variable is not of the right type."); break;
 		case EErrorType::VariableCountMismatch: Message = TEXT("The variable is expecting a different Count."); break;
 		case EErrorType::VariableScopeMismatch: Message = TEXT("The variable is not of the right Scope."); break;
-		case EErrorType::TELoadToxTimeout: Message = TEXT("The loading of the Tox file in TouchEngine timed-out. You can try increasing the ToxLoadTimeout in the TouchEngine Component."); break;
-		case EErrorType::TECookTimeout: Message = TEXT("The TouchEngine Cook timed-out. You can try increasing the CookTimeout in the TouchEngine Component."); break;
-		default: Message = TEXT("UNKWOWN ERROR");
+		case EErrorType::TELoadToxTimeout: Message = TEXT("The loading of the Tox file in TouchEngine timed-out. You can try increasing the Tox Load Timeout in the advanced settings of the TouchEngine Component."); break;
+		case EErrorType::TECookTimeout: Message = TEXT("The TouchEngine Cook timed-out. You can try increasing the Cook Timeout in the advanced settings of the TouchEngine Component, or the First Cook Timeout if this happens right after the tox file is loaded."); break;
+		default: Message = TEXT("UNKNOWN ERROR");
 		}
 
 		if (Result != TEResultSuccess)
@@ -138,6 +138,9 @@ namespace UE::TouchEngine
 
 	void FTouchErrorLog::ClearReportedMessages()
 	{
+		check(IsInGameThread());
+		bWasWarningNotified = false;
+
 		FScopeLock Lock(&TriggeredErrorsLock);
 		TriggeredErrors.Empty();
 	}
@@ -250,9 +253,10 @@ namespace UE::TouchEngine
 			MessageLog.Open();
 			bWasLogOpened = true;
 		}
-		else
+		else if (LogData.Severity == EMessageSeverity::Error || !bWasWarningNotified)
 		{
 			MessageLog.Notify(FText::Format(LOCTEXT("TENotify", "TouchEngine{0}"), SeverityStr), EMessageSeverity::Info);
+			bWasWarningNotified = true;
 		}
 #else
 		FString Str;
@@ -297,7 +301,14 @@ namespace UE::TouchEngine
 			Str += LOCTEXT("TEMessageStringTox", " (Tox file: ").ToString() + Component->ToxAsset->GetRelativeFilePath() + TEXT(")");
 		}
 
-		UE_LOG(LogTouchEngine, Error, TEXT("TouchEngine Error: %s"), *Str);
+		if (LogData.Severity == EMessageSeverity::Error)
+		{
+			UE_LOG(LogTouchEngine, Error, TEXT("TouchEngine: %s"), *Str.TrimStart());
+		}
+		else
+		{
+			UE_LOG(LogTouchEngine, Warning, TEXT("TouchEngine: %s"), *Str.TrimStart());
+		}
 #endif
 	}
 }

@@ -22,6 +22,7 @@
 
 #include "CookFrameData.generated.h"
 
+/** How a frame, that is one cook of TouchEngine, ended. Given by On End Frame. */
 UENUM(BlueprintType)
 enum class ECookFrameResult : uint8
 {
@@ -45,7 +46,7 @@ enum class ECookFrameResult : uint8
 	/** TouchEngine returned an error when the frame was started. */
 	FailedToStartCook,
 	
-	/** TouchEngine did not send a response to the cook. You can look at increasing the Timout in the TouchEngine Component */
+	/** TouchEngine did not finish the cook in time. You can increase the Cook Timeout of the TouchEngine Component, or its First Cook Timeout if this happens right after the tox file is loaded. */
 	TouchEngineCookTimeout,
 	
 	Count UMETA(Hidden)

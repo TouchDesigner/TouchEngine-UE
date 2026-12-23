@@ -625,4 +625,118 @@ bool FTouchEngineDynVarDATPasteTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTouchEngineDynVarPulseTest, "TouchEngine.DynamicVariable.Pulse", UE::TouchEngine::Tests::TestFlags)
+bool FTouchEngineDynVarPulseTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::TouchEngine::Tests;
+
+	// A pulse is an event: saving or copying it must not make it fire again later
+	FTouchEngineDynamicVariableStruct Pulse = MakeVar(EVarType::Bool, false, 1, EVarScope::Parameter);
+	Pulse.VarIntent = EVarIntent::Pulse;
+	Pulse.SetValue(true);
+	TestTrue(TEXT("Pulse value"), Pulse.GetValueAsBool());
+	TestFalse(TEXT("Pulse after save and load"), SaveAndLoad(Pulse).GetValueAsBool());
+
+	FTouchEngineDynamicVariableStruct Pasted = MakeVar(EVarType::Bool, false, 1, EVarScope::Parameter);
+	TestNotNull(TEXT("Pulse import succeeds"), Pasted.ImportValue(*Pulse.ExportValue()));
+	TestFalse(TEXT("Pulse after copy and paste"), Pasted.GetValueAsBool());
+
+	FTouchEngineDynamicVariableStruct Momentary = MakeVar(EVarType::Bool, false, 1, EVarScope::Parameter);
+	Momentary.VarIntent = EVarIntent::Momentary;
+	Momentary.SetValue(true);
+	TestTrue(TEXT("Momentary after save and load"), SaveAndLoad(Momentary).GetValueAsBool());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTouchEngineDynVarBoolDefaultTest, "TouchEngine.DynamicVariable.BoolDefault", UE::TouchEngine::Tests::TestFlags)
+bool FTouchEngineDynVarBoolDefaultTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::TouchEngine::Tests;
+
+	FTouchEngineDynamicVariableStruct Bool = MakeVar(EVarType::Bool, false, 1, EVarScope::Parameter);
+	Bool.SetValue(false);
+	TestFalse(TEXT("Nothing to reset to without a default"), Bool.CanResetToDefault());
+	Bool.DefaultValue = true;
+	TestTrue(TEXT("Can reset when the value differs"), Bool.CanResetToDefault());
+	Bool.ResetToDefault();
+	TestTrue(TEXT("Value after the reset"), Bool.GetValueAsBool());
+	TestFalse(TEXT("Nothing to reset when the value is the default"), Bool.CanResetToDefault());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTouchEngineDynVarSendEmptyTest, "TouchEngine.DynamicVariable.SendEmptyValue", UE::TouchEngine::Tests::TestFlags)
+bool FTouchEngineDynVarSendEmptyTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::TouchEngine::Tests;
+
+	// The cook works on copies: they must remember that an empty DAT or CHOP was given on purpose
+	FTouchEngineDynamicVariableStruct DAT = MakeVar(EVarType::String, true, 0);
+	TestFalse(TEXT("Not set by default"), DAT.bSendEmptyValue);
+	DAT.bSendEmptyValue = true;
+	TestTrue(TEXT("Kept by a copy"), FTouchEngineDynamicVariableStruct(DAT).bSendEmptyValue);
+	FTouchEngineDynamicVariableStruct Target = MakeVar(EVarType::String, true, 0);
+	Target.SetValue(&DAT);
+	TestTrue(TEXT("Kept by SetValue from another variable"), Target.bSendEmptyValue);
+	TestFalse(TEXT("Not saved"), SaveAndLoad(DAT).bSendEmptyValue);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTouchEngineDynVarDATIndicesTest, "TouchEngine.DynamicVariable.DATIndices", UE::TouchEngine::Tests::TestFlags)
+bool FTouchEngineDynVarDATIndicesTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::TouchEngine::Tests;
+
+	FTouchEngineDynamicVariableStruct Var = MakeVar(EVarType::String, true, 1);
+	Var.SetValueAsDAT({TEXT("name"), TEXT("score"), TEXT("ann"), TEXT("12")}, 2, 2);
+	UTouchEngineDAT* DAT = Var.GetValueAsDAT();
+	if (!TestNotNull(TEXT("DAT object"), DAT))
+	{
+		return true;
+	}
+	TestEqual(TEXT("Cell"), DAT->GetCell(1, 1), FString(TEXT("12")));
+	TestEqual(TEXT("Cell by name"), DAT->GetCellByName(TEXT("score"), TEXT("ann")), FString(TEXT("12")));
+	// Blueprints can pass any index: outside of the table there is nothing to return
+	for (const int32 Outside : {-1, 2})
+	{
+		TestTrue(FString::Printf(TEXT("Row %d"), Outside), DAT->GetRow(Outside).IsEmpty());
+		TestTrue(FString::Printf(TEXT("Column %d"), Outside), DAT->GetColumn(Outside).IsEmpty());
+		TestTrue(FString::Printf(TEXT("Cell in column %d"), Outside), DAT->GetCell(Outside, 0).IsEmpty());
+		TestTrue(FString::Printf(TEXT("Cell in row %d"), Outside), DAT->GetCell(0, Outside).IsEmpty());
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTouchEngineDynVarSameVariablesTest, "TouchEngine.DynamicVariable.SameVariables", UE::TouchEngine::Tests::TestFlags)
+bool FTouchEngineDynVarSameVariablesTest::RunTest(const FString& Parameters)
+{
+	using namespace UE::TouchEngine::Tests;
+
+	// The variables of a component are compared with the ones of the loaded file, whatever their values
+	FTouchEngineDynamicVariableStruct Loaded = MakeVar(EVarType::Double, false, 1);
+	FTouchEngineDynamicVariableStruct Current = Loaded;
+	Current.SetValue(3.0);
+	FTouchEngineDynamicVariableContainer Container;
+	Container.DynVars_Input.Add(Current);
+	TestTrue(TEXT("Same variable, other value"), Container.HasSameVariables({Loaded}, {}));
+	TestFalse(TEXT("Variable removed"), Container.HasSameVariables({}, {}));
+	TestFalse(TEXT("Output added"), Container.HasSameVariables({Loaded}, {MakeVar(EVarType::Double, false, 1, EVarScope::Output)}));
+	TestFalse(TEXT("Type changed"), Container.HasSameVariables({MakeVar(EVarType::Int, false, 1)}, {}));
+
+	// The blocks of a sequence all have the same name: each variable gets the data of the one with its identifier
+	auto MakeBlock = [](const TCHAR* Identifier, const TCHAR* Parent)
+	{
+		FTouchEngineDynamicVariableStruct Block = MakeVar(EVarType::Double, false, 1, EVarScope::Parameter);
+		Block.VarName = TEXT("p/");
+		Block.VarIdentifier = Identifier;
+		Block.ParentIdentifier = Parent;
+		return Block;
+	};
+	FTouchEngineDynamicVariableContainer Sequence;
+	Sequence.DynVars_Input = {MakeBlock(TEXT("block0"), TEXT("")), MakeBlock(TEXT("block1"), TEXT(""))};
+	Sequence.EnsureMetadataIsSet({MakeBlock(TEXT("block0"), TEXT("first")), MakeBlock(TEXT("block1"), TEXT("second"))}, {});
+	TestEqual(TEXT("Parent of the first block"), Sequence.DynVars_Input[0].ParentIdentifier, FString(TEXT("first")));
+	TestEqual(TEXT("Parent of the second block"), Sequence.DynVars_Input[1].ParentIdentifier, FString(TEXT("second")));
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

@@ -62,26 +62,30 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FEndPlay);
 UENUM(BlueprintType)
 enum class ETouchEngineCookMode : uint8
 {
+	/** Unreal waits for each cook, so the outputs are those of the current tick. TouchEngine's time follows Unreal's. A slow tox file slows Unreal down. */
 	Synchronized = 0			UMETA(DisplayName = "Synchronized"),
+	/** Unreal does not wait, so the outputs usually arrive on a later tick. TouchEngine's time follows Unreal's. */
 	DelayedSynchronized = 1		UMETA(DisplayName = "Delayed Synchronized"),
+	/** Unreal does not wait, so the outputs usually arrive on a later tick. TouchEngine runs on its own time. */
 	Independent = 2				UMETA(DisplayName = "Independent"),
 	Max							UMETA(Hidden)
 };
 
-/*
-* The different times the TouchEngine component will set / get variables from the TouchEngine instance. todo: to deprecate
-*/
+/** Not used anymore. Kept to load the components saved with older versions of the plugin. */
 UENUM(BlueprintType)
 enum class ETouchEngineSendMode : uint8
 {
+	/** Not used anymore */
 	EveryFrame = 0		UMETA(DisplayName = "Every Frame"),
+	/** Not used anymore */
 	OnAccess = 1		UMETA(DisplayName = "On Access"),
 	Max					UMETA(Hidden)
 };
 
 
 /*
-* Adds a TouchEngine instance to an object.
+* Loads a tox file, a component made in TouchDesigner, and runs it in TouchEngine: sends it parameters, CHOPs, DATs and textures, and gets its outputs back.
+* Set the Tox Asset, wait for On Tox Loaded, then use the Set TouchEngine Parameter, Set TouchEngine Input and Get TouchEngine Output nodes.
 */
 UCLASS(Blueprintable, meta = (DisplayName = "TouchEngine Component"))
 class TOUCHENGINE_API UTouchEngineComponentBase : public UActorComponent
@@ -98,10 +102,14 @@ public:
 	UPROPERTY()
 	FString ToxFilePath_DEPRECATED;
 
+	/** The Tox Asset to load, which points to a tox file. To change it while TouchEngine is running, set it, then call Load Tox. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tox File")
 	TObjectPtr<UToxAsset> ToxAsset;
 
-	/** Mode for component to run in */
+	/**
+	 * Whether TouchEngine's time follows Unreal's (Synchronized and Delayed Synchronized), and whether Unreal waits for the outputs of each cook (Synchronized).
+	 * TouchEngine's time is set when the tox file is loaded: after changing this while it is running, reload the tox file.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tox File")
 	ETouchEngineCookMode CookMode = ETouchEngineCookMode::Independent;
 
@@ -109,26 +117,26 @@ public:
 	UPROPERTY(meta=(DeprecatedProperty, DeprecationMessage="There shouldn't be the need for a SendMode available to the user, the backend of the component will deal with this."))
 	ETouchEngineSendMode SendMode_DEPRECATED = ETouchEngineSendMode::EveryFrame;
 
-	/** TouchEngine framerate */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tox File", meta = (DisplayName = "TE Frame Rate"))
+	/** The number of frames per second TouchEngine runs at. A change applies the next time the tox file is loaded. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tox File", meta = (DisplayName = "TE Frame Rate", ClampMin=1, UIMin=1))
 	int64 TEFrameRate = 60;
 
 	/** Multiplier applied to delta time before sending to TouchEngine. Deprecated as it shouldn't be set by the user */
 	UPROPERTY(meta=(DeprecatedProperty, DeprecationMessage="There shouldn't be the need for the TimeScale to be adjustable by the user, it is automatically computed by the backend."))
 	int32 TimeScale_DEPRECATED = 10000;
 
-	/** Whether or not to start the TouchEngine immediately on begin play */
+	/** Whether to start TouchEngine and load the tox file when play begins. If false, call Start TouchEngine or Load Tox. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tox File", meta = (DisplayAfter="bAllowRunningInEditor"))
 	bool LoadOnBeginPlay = true;
 	
 	/**
-	 * Sets the maximum number of cooks we will enqueue while another cook is processing by TouchEngine. This happens in DelayedSynchronized and Independent modes.
-	 * When the limit is reached, older cooks will be discarded.
+	 * Sets the maximum number of cooks we will enqueue while another cook is being processed by TouchEngine. This happens in DelayedSynchronized and Independent modes.
+	 * When the limit is reached, the oldest waiting cook is discarded and its values are merged into the next one, so they are still sent.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tox File", meta=(ClampMin=1, UIMin=1, UIMax=30))
 	int32 InputBufferLimit = 10;
 
-	/** Container for all dynamic variables */
+	/** The parameters, inputs and outputs of the tox file, with their values. They are created when the tox file is loaded. */
 	UPROPERTY(EditAnywhere, meta = (NoResetToDefault), Category = "Tox File")
 	FTouchEngineDynamicVariableContainer DynamicVariables;
 	
@@ -141,44 +149,56 @@ public:
 	bool bAllowRunningInEditor = false;
 #endif
 
-	/** If set to true, the component will pause Unreal Editor every time every time a frame was done processing. Useful for debugging. Only has an effect in Editor */
+	/** If set to true, the component will pause Unreal Editor every time a frame is done processing. Useful for debugging. Only has an effect in Editor */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tox File", AdvancedDisplay)
 	bool bPauseOnEndFrame = false;
 	
 	/**
 	 * To export textures to TouchEngine, we need to create temporary textures to copy into and share with TouchEngine.
-	 * For better performances, these temporary textures are returned to a texture pool once done to be reused.
-	 * This parameters sets how many textures can be kept in the pool.
+	 * For better performance, these temporary textures are returned to a texture pool once done to be reused.
+	 * This parameter sets how many textures can be kept in the pool.
 	 * This will only have an effect if changed before loading a tox file.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tox File", AdvancedDisplay, meta=(ClampMin=1, UIMin=1, UIMax=30))
 	int32 ExportedTexturePoolSize = 20;
 	/**
 	 * To import textures from TouchEngine, we need to create Frame UTextures into which we will copy the textures returned by TouchEngine.
-	 * For better performances, these Frame UTextures are returned to a texture pool once done to be reused.
-	 * This parameters sets how many Frame UTextures can be kept in the pool.
+	 * For better performance, these Frame UTextures are returned to a texture pool once done to be reused.
+	 * This parameter sets how many Frame UTextures can be kept in the pool.
 	 * This will only have an effect if changed before loading a tox file.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tox File", AdvancedDisplay, meta=(ClampMin=1, UIMin=1, UIMax=30))
 	int32 ImportedTexturePoolSize = 20;
 	
 	/**
-	 * The number of second to wait for the tox file to load before cancelling.
+	 * The number of seconds to wait for the tox file to load before cancelling.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tox File", AdvancedDisplay, meta=(ClampMin=0.01, UIMin=5, UIMax=60, ForceUnits="s"))
 	double ToxLoadTimeout = 30.0;
 
 	/**
-	 * The number of second to wait for a cook before cancelling it.
-	 * If the cook is not done by that time, the component will raise a TouchEngineCookTimeout error and will continue running.
-	 * Be careful of not using too high values in Synchronized mode as we are stalling the GameThread, the application could become unusable
+	 * The number of seconds to wait for a cook before cancelling it.
+	 * If the cook is not done by that time, On End Frame reports the result Touch Engine Cook Timeout and the component continues with the next cook.
+	 * Keep this value low in Synchronized mode: the Game Thread waits for the cook, so a high value could make the application unresponsive.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tox File", AdvancedDisplay, meta=(ClampMin=0.01, UIMin=0.01, UIMax=0.5, ForceUnits="s"))
 	double CookTimeout = 0.3;
+
+	/**
+	 * The number of seconds to wait for the first cook after the tox file is loaded, before cancelling it.
+	 * That cook takes much longer than the next ones, as TouchEngine creates its resources and compiles its shaders. Only used when longer than the Cook Timeout.
+	 * In Synchronized mode the Game Thread waits for that cook, once each time the tox file is loaded.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tox File", AdvancedDisplay, meta=(ClampMin=0.01, UIMin=0.01, UIMax=10, ForceUnits="s"))
+	double FirstCookTimeout = 5.0;
 	
 	UTouchEngineComponentBase();
 
-	/** Reloads the currently loaded tox file */
+	/**
+	 * Loads the tox file of the Tox Asset, starting TouchEngine if needed. On Tox Loaded or On Tox Failed Load is called when it is done.
+	 * Nothing happens when that file is already loaded or loading, unless Force Reload Tox is true. The parameters and inputs that have the same name and type in the new file keep their values.
+	 * @param bForceReloadTox If false, nothing happens when that file is already loaded or loading. If true, the file is always loaded again.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "TouchEngine|States")
 	void LoadTox(bool bForceReloadTox = false);
 
@@ -197,25 +217,27 @@ public:
 	/** Gets the path to the tox file relative to project dir */
 	FString GetFilePath() const;
 
-	/** Starts and creates the TouchEngine instance */
+	/** Starts TouchEngine and loads the tox file of the Tox Asset. On Tox Loaded or On Tox Failed Load is called when it is done. */
 	UFUNCTION(BlueprintCallable, meta = (DisplayName = "Start TouchEngine"), Category = "TouchEngine|States")
 	void StartTouchEngine();
 
-	/** Stops and deletes the TouchEngine instance */
+	/** Stops TouchEngine, which unloads the tox file. Start it again with Start TouchEngine or Load Tox. */
 	UFUNCTION(BlueprintCallable, meta = (DisplayName = "Stop TouchEngine"), Category = "TouchEngine|States")
 	void StopTouchEngine();
 
-	/** Should UI, player, or other means be allowed to start the TouchEngine */
+	/** @return Whether Start TouchEngine can be called now: TouchEngine is neither running nor loading a tox file */
 	UFUNCTION(BlueprintCallable, Category = "TouchEngine|States")
 	bool CanStart() const;
 
+	/** @return Whether the tox file is loaded and TouchEngine is ready to cook it. The nodes that get and set values only work when it is. */
 	UFUNCTION(BlueprintCallable, Category = "TouchEngine|States")
 	bool IsRunning() const;
 
 	/**
 	 * Keeps the frame texture retrieved from Get TouchEngine Output.
 	 * When retrieving a TOP, Get TouchEngine Output returns a temporary texture that will go back into a texture pool after another value has been retrieved from TouchEngine, for performance.
-	 * If the texture needs to be kept alive for longer, this function needs to be called to ensure the frame texture is removed from the pool and will not be overriden.
+	 * If the texture needs to be kept alive for longer, this function needs to be called to ensure the frame texture is removed from the pool and will not be overwritten.
+	 * Use the texture of the Texture pin from then on. It is empty, and the return value is false, if the frame texture was already reused or does not come from this component.
 	 * @param FrameTexture The Texture retrieved by Get TouchEngine Output
 	 * @param Texture if successful, returns the texture made permanent (will be the same pointer as the Frame Texture, this is for ease of use in Blueprint), otherwise returns nullptr
 	 * @return true if successful
@@ -274,43 +296,54 @@ public:
 	FOnToxUnloaded_Native& GetOnToxUnloaded() { return OnToxUnloaded_Native; }
 
 protected:
-	/** Called when the TouchEngine instance starts to load the tox file */
+	/** Called when TouchEngine starts to load the tox file */
 	UPROPERTY(BlueprintAssignable, Category = "Components|Activation")
 	FOnToxStartedLoading OnToxStartedLoading;
 	FOnToxStartedLoading_Native OnToxStartedLoading_Native;
 	
-	/** Called when the TouchEngine instance finished loading the tox file */
+	/** Called when the tox file is loaded. From then on, the parameters, inputs and outputs can be read and written. */
 	UPROPERTY(BlueprintAssignable, Category = "Components|Activation")
 	FOnToxLoaded OnToxLoaded;
 	FOnToxLoaded_Native OnToxLoaded_Native;
 
-	/** Called when the TouchEngine instance is reset, and data is cleared */
+	/** Called when TouchEngine is reset, and the parameters, inputs and outputs are cleared */
 	UPROPERTY(BlueprintAssignable, Category = "Components|Activation")
 	FOnToxReset OnToxReset;
 	FOnToxReset_Native OnToxReset_Native;
 
-	/** Called when the TouchEngine instance fails to load the tox file */
+	/**
+	 * Called when the tox file could not be loaded
+	 * @param ErrorMessage	Why it could not be loaded
+	 */
 	UPROPERTY(BlueprintAssignable, Category = "Components|Activation")
 	FOnToxFailedLoad OnToxFailedLoad;
 	FOnToxFailedLoad_Native OnToxFailedLoad_Native;
 	
-	/** Called when the TouchEngine instance unloads the tox file, it might be called multiple times and it is also called after OnToxFailedLoad */
+	/** Called when the tox file is unloaded. It might be called multiple times, and it is also called after On Tox Failed Load. */
 	UPROPERTY(BlueprintAssignable, Category = "Components|Activation")
 	FOnToxUnloaded OnToxUnloaded;
 	FOnToxUnloaded_Native OnToxUnloaded_Native;
 
-	/** Called before sending the inputs to the TouchEngine */
+	/**
+	 * Called on each tick, before the parameters and inputs are sent to TouchEngine. The values set in this event are sent with this frame.
+	 * @param FrameData	The Frame ID of the frame that starts. On End Frame gives the same one when this frame is done.
+	 */
 	UPROPERTY(BlueprintAssignable, Category = "Components|Parameters")
 	FOnStartFrame OnStartFrame;
 
-	/** Called after receiving the outputs from the TouchEngine */
+	/**
+	 * Called when a frame is done, after the outputs were received from TouchEngine
+	 * @param IsSuccessful	True if the outputs are the ones of this frame: Result is Success, and the frame was not dropped
+	 * @param Result		What happened to the frame
+	 * @param FrameData		The Frame ID that On Start Frame gave for this frame, how long the frame took, and whether it was dropped
+	 */
 	UPROPERTY(BlueprintAssignable, Category = "Components|Parameters")
 	FOnEndFrame OnEndFrame;
 
-	/** Begins Play for the component that also fires in the Editor. */
+	/** The Begin Play of the component. Unlike the one of the actor, it is also called in the editor, when Allow Running in Editor is turned on. */
 	UPROPERTY(BlueprintAssignable, Category = "Components|Activation", meta=(DisplayName = "Begin Play"))
 	FBeginPlay CustomBeginPlay;
-	/** End Play for the component that also fires in the Editor. */
+	/** The End Play of the component. Unlike the one of the actor, it is also called in the editor, when Allow Running in Editor is turned off. */
 	UPROPERTY(BlueprintAssignable, Category = "Components|Activation", meta=(DisplayName = "End Play"))
 	FEndPlay CustomEndPlay;
 	
