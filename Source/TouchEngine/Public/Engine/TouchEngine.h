@@ -141,7 +141,7 @@ namespace UE::TouchEngine
 
 	private:
 		
-		void HandleTouchEngineInternalError(const TEResult CookResult);
+		static void LogTouchEngineInternalError(FTouchErrorLog& ErrorLog, const TEResult CookResult);
 
 		struct FTouchResources
 		{

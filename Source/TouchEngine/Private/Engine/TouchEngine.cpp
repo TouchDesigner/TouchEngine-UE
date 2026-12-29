@@ -240,7 +240,8 @@ namespace UE::TouchEngine
 		}
 		
 		TFuture<FCookFrameResult> CookFrame = TouchResources.FrameCooker->CookFrame_GameThread(MoveTemp(CookFrameRequest), InputBufferLimit)
-           .Next([this](FCookFrameResult Value)
+           // Not this: the result can come from another thread, when this FTouchEngine is already destroyed or has given its resources away
+           .Next([ErrorLog = TouchResources.ErrorLog](FCookFrameResult Value)
            {
                UE_LOG(LogTouchEngine, Verbose, TEXT("[CookFrame_GameThread->Next[%s]] Finished cooking frame (code: %d)"), *GetCurrentThreadStr(), static_cast<int32>(Value.Result));
 
@@ -251,14 +252,14 @@ namespace UE::TouchEngine
                case ECookFrameResult::Cancelled: break;
                case ECookFrameResult::InputsDiscarded: break;
 
-               case ECookFrameResult::BadRequest: TouchResources.ErrorLog->AddError(TEXT("A request to cook a frame was made while the engine was not fully initialized or shutting down."));
+               case ECookFrameResult::BadRequest: ErrorLog->AddError(TEXT("A request to cook a frame was made while the engine was not fully initialized or shutting down."));
                    break;
-               case ECookFrameResult::FailedToStartCook: TouchResources.ErrorLog->AddError(TEXT("Failed to start cook."));
+               case ECookFrameResult::FailedToStartCook: ErrorLog->AddError(TEXT("Failed to start cook."));
                    break;
                case ECookFrameResult::InternalTouchEngineError:
-                   HandleTouchEngineInternalError(Value.TouchEngineInternalResult);
+                   LogTouchEngineInternalError(*ErrorLog, Value.TouchEngineInternalResult);
                    break;
-               case ECookFrameResult::TouchEngineCookTimeout: TouchResources.ErrorLog->AddWarning(FTouchErrorLog::EErrorType::TECookTimeout);
+               case ECookFrameResult::TouchEngineCookTimeout: ErrorLog->AddWarning(FTouchErrorLog::EErrorType::TECookTimeout);
 				   break;
 
                default:
@@ -310,17 +311,17 @@ namespace UE::TouchEngine
 		return false;
 	}
 
-	void FTouchEngine::HandleTouchEngineInternalError(const TEResult CookResult)
+	void FTouchEngine::LogTouchEngineInternalError(FTouchErrorLog& ErrorLog, const TEResult CookResult)
 	{
 		const FString Message = TEResultGetDescription(CookResult);
 
 		if (TEResultGetSeverity(CookResult) == TESeverityError)
 		{
-			TouchResources.ErrorLog->AddError(Message);
+			ErrorLog.AddError(Message);
 		}
 		else
 		{
-			TouchResources.ErrorLog->AddWarning(Message);
+			ErrorLog.AddWarning(Message);
 		}
 	}
 
@@ -926,7 +927,7 @@ namespace UE::TouchEngine
 			const int64 CookingFrameID = Resources.FrameCooker->GetCookingFrameID();
 			if (Resources.VariableManager && CookingFrameID >= 0)
 			{
-				Resources.VariableManager->SetFrameLastUpdatedForParameter(Identifier, CookingFrameID);
+				Resources.VariableManager->SetFrameLastUpdatedForParameter(UTF8_TO_TCHAR(Identifier), CookingFrameID);
 			}
 		}
 	}

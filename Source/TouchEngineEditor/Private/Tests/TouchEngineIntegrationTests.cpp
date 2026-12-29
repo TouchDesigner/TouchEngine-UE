@@ -23,21 +23,28 @@
 
 #include "Blueprint/TouchBlueprintFunctionLibrary.h"
 #include "Blueprint/TouchEngineComponent.h"
+#include "Engine/TouchEngineSubsystem.h"
 #include "ITouchEngineModule.h"
 #include "TouchEngineDynamicVariableStruct.h"
 #include "TouchEngineTestListener.h"
 #include "ToxAsset.h"
 
 #include "Engine/Engine.h"
+#include "Engine/Texture2D.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/WorldSettings.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformProcess.h"
+#include "IDetailTreeNode.h"
+#include "IPropertyRowGenerator.h"
 #include "Interfaces/IPluginManager.h"
 #include "Kismet/KismetRenderingLibrary.h"
 #include "Misc/Paths.h"
+#include "Modules/ModuleManager.h"
+#include "PropertyEditorModule.h"
+#include "PropertyHandle.h"
 #include "RenderingThread.h"
 #include "RHI.h"
 #include "TextureResource.h"
@@ -358,6 +365,26 @@ namespace UE::TouchEngine::Tests
 		FPropertyChangedEvent Event(Property, EPropertyChangeType::ValueSet);
 		Component->PostEditChangeProperty(Event);
 	}
+
+	/** Finds the row of a property in the rows of the Details panel */
+	TSharedPtr<IPropertyHandle> FindPropertyRow(const TArray<TSharedRef<IDetailTreeNode>>& Nodes, const FName PropertyName, const FString& DisplayName)
+	{
+		for (const TSharedRef<IDetailTreeNode>& Node : Nodes)
+		{
+			const TSharedPtr<IPropertyHandle> Handle = Node->CreatePropertyHandle();
+			if (Handle && Handle->GetProperty() && Handle->GetProperty()->GetFName() == PropertyName && Handle->GetPropertyDisplayName().ToString() == DisplayName)
+			{
+				return Handle;
+			}
+			TArray<TSharedRef<IDetailTreeNode>> Children;
+			Node->GetChildren(Children, true);
+			if (const TSharedPtr<IPropertyHandle> Found = FindPropertyRow(Children, PropertyName, DisplayName))
+			{
+				return Found;
+			}
+		}
+		return nullptr;
+	}
 }
 
 using namespace UE::TouchEngine::Tests;
@@ -561,6 +588,68 @@ bool FTouchEngineEmptyDATFirstTest::RunTest(const FString& Parameters)
 		}
 		TestEqual(TEXT("The In DAT does not keep its own content"), Fixture.GetDAT(TEXT("out_dat")), FString(TEXT("0x0: ")));
 		return true;
+	});
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FTouchEngineDATDetailsPanelTest, FIntegrationTest, "TouchEngine.Integration.DATDetailsPanel", IntegrationTestFlags)
+bool FTouchEngineDATDetailsPanelTest::RunTest(const FString& Parameters)
+{
+	// The Details panel shows the cells of a DAT as a flat list. Editing them keeps the columns of the table
+	RunUntilDone(*this, MakeShared<FFixture>(TEXT("TouchEngineTest.tox")), [this](FFixture& Fixture)
+	{
+		if (!Fixture.Tick(5))
+		{
+			return false;
+		}
+
+		FTouchEngineDynamicVariableStruct* Input = Fixture.FindVariable(TEXT("i/in_dat"));
+		if (!TestNotNull(TEXT("in_dat is found"), Input))
+		{
+			return true;
+		}
+
+		if (Fixture.Step > 0)
+		{
+			TestEqual(TEXT("TouchEngine receives the edited table"), Fixture.GetDAT(TEXT("out_dat")), FString(TEXT("3x2: name, score, first, 10, second, 2")));
+			return true;
+		}
+
+		const auto Edit = [this, &Fixture, Input](const TCHAR* What, const TArray<FString>& Before, const int32 NumColumns, TFunctionRef<void(IPropertyHandleArray&)> EditFunction, const TArray<FString>& Expected, const int32 ExpectedNumRows)
+		{
+			Input->SetValueAsDAT(Before, Before.Num() / NumColumns, NumColumns);
+			const TSharedRef<IPropertyRowGenerator> Panel = FModuleManager::LoadModuleChecked<FPropertyEditorModule>("PropertyEditor").CreatePropertyRowGenerator(FPropertyRowGeneratorArgs());
+			Panel->SetObjects({ Fixture.Component.Get() });
+			const TSharedPtr<IPropertyHandle> Row = FindPropertyRow(Panel->GetRootTreeNodes(), TEXT("StringArrayProperty"), Input->VarLabel);
+			const TSharedPtr<IPropertyHandleArray> Cells = Row ? Row->AsArray() : nullptr;
+			if (TestTrue(FString::Printf(TEXT("%s: the row is found"), What), Cells.IsValid()))
+			{
+				EditFunction(*Cells);
+				const UTouchEngineDAT* DAT = Input->GetValueAsDAT();
+				TestEqual(FString::Printf(TEXT("%s: the cells"), What), Input->GetValueAsStringArray(), Expected);
+				TestEqual(FString::Printf(TEXT("%s: the rows"), What), DAT ? DAT->NumRows : 0, ExpectedNumRows);
+				TestEqual(FString::Printf(TEXT("%s: the columns"), What), DAT ? DAT->NumColumns : 0, ExpectedNumRows > 0 ? NumColumns : 0);
+			}
+		};
+		const auto AddCell = [](IPropertyHandleArray& Cells) { Cells.AddItem(); };
+		const auto RemoveLastCell = [](IPropertyHandleArray& Cells)
+		{
+			uint32 Num = 0;
+			Cells.GetNumElements(Num);
+			Cells.DeleteItem(Num - 1);
+		};
+
+		Edit(TEXT("Add a cell to a single column"), { TEXT("a"), TEXT("b") }, 1, AddCell, { TEXT("a"), TEXT("b"), FString() }, 3);
+		Edit(TEXT("Remove a cell from a single column"), { TEXT("a"), FString(), TEXT("c") }, 1, RemoveLastCell, { TEXT("a"), FString() }, 2);
+		Edit(TEXT("Add a cell to a table"), { TEXT("a"), TEXT("b"), TEXT("c"), TEXT("d") }, 2, AddCell, { TEXT("a"), TEXT("b"), TEXT("c"), TEXT("d"), FString(), FString() }, 3);
+		Edit(TEXT("Remove a cell from a table"), { TEXT("a"), TEXT("b"), TEXT("c"), TEXT("d") }, 2, RemoveLastCell, { TEXT("a"), TEXT("b"), TEXT("c"), FString() }, 2);
+		Edit(TEXT("Remove a cell from an empty row"), { TEXT("a"), TEXT("b"), FString(), FString() }, 2, RemoveLastCell, { TEXT("a"), TEXT("b") }, 1);
+		Edit(TEXT("Remove every cell"), { TEXT("a"), TEXT("b"), TEXT("c"), TEXT("d") }, 2, [](IPropertyHandleArray& Cells) { Cells.EmptyArray(); }, {}, 0);
+		Edit(TEXT("Change a cell"), { TEXT("name"), TEXT("score"), TEXT("first"), TEXT("1"), TEXT("second"), TEXT("2") }, 2,
+			[](IPropertyHandleArray& Cells) { Cells.GetElement(3)->SetValue(FString(TEXT("10"))); },
+			{ TEXT("name"), TEXT("score"), TEXT("first"), TEXT("10"), TEXT("second"), TEXT("2") }, 3);
+		Fixture.NextStep();
+		return false;
 	});
 	return true;
 }
@@ -909,6 +998,63 @@ bool FTouchEngineTOPSameTextureTest::RunTest(const FString& Parameters)
 			return true;
 		}
 		return false;
+	});
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FTouchEngineTOPUnsupportedFormatTest, FIntegrationTest, "TouchEngine.Integration.TOPs.UnsupportedFormat", IntegrationTestFlags)
+bool FTouchEngineTOPUnsupportedFormatTest::RunTest(const FString& Parameters)
+{
+	// A texture that TouchEngine cannot take is reported, and the input keeps the texture it had
+	AddExpectedErrorPlain(TEXT("is not supported for export to TouchEngine"), EAutomationExpectedErrorFlags::Contains, 1);
+	AddExpectedErrorPlain(TEXT("Unable to share the Texture"), EAutomationExpectedErrorFlags::Contains, 1);
+	AddExpectedErrorPlain(TEXT("the input keeps its previous texture"), EAutomationExpectedErrorFlags::Contains, 1);
+	const TSharedRef<FFixture> Fixture = MakeShared<FFixture>(TEXT("TouchEngineTest.tox"));
+	UTextureRenderTarget2D* RenderTarget = Fixture->MakeRenderTarget(256);
+	RunUntilDone(*this, Fixture, [this, RenderTarget](FFixture& Fixture)
+	{
+		if (Fixture.NumLoaded == 0)
+		{
+			Fixture.Tick();
+			return false;
+		}
+
+		UTouchEngineComponentBase* Component = Fixture.Component.Get();
+		if (Fixture.NumTicks == 0)
+		{
+			if (Fixture.Step == 1)
+			{
+				const EPixelFormat Candidates[] = { PF_R16G16B16A16_UINT, PF_R8G8B8A8_UINT, PF_R32_UINT, PF_R8_UINT };
+				const EPixelFormat* Format = Algo::FindByPredicate(Candidates, [](const EPixelFormat Candidate)
+				{
+					return !GEngine->GetEngineSubsystem<UTouchEngineSubsystem>()->IsSupportedPixelFormat(Candidate);
+				});
+				if (!TestNotNull(TEXT("A format that TouchEngine does not support"), Format))
+				{
+					return true;
+				}
+				UTexture2D* Texture = UTexture2D::CreateTransient(64, 64, *Format);
+				Texture->SRGB = false;
+				Texture->UpdateResource();
+				Fixture.Assets.Emplace(Texture);
+				FLib::SetTextureByName(Component, TEXT("in_top"), Texture, InputPrefix);
+			}
+			else
+			{
+				FFrameColor::Draw(Fixture, RenderTarget, Fixture.Step + 1);
+				FLib::SetTextureByName(Component, TEXT("in_top"), RenderTarget, InputPrefix);
+			}
+		}
+
+		Fixture.Tick();
+		if (Fixture.NumTicks < 10)
+		{
+			return false;
+		}
+		const FColor Color = Fixture.GetTextureColor(TEXT("out_top"));
+		TestTrue(FString::Printf(TEXT("Step %d: the output is %s"), Fixture.Step, *Color.ToString()), FFrameColor::Matches(Color, Fixture.Step == 1 ? 1 : Fixture.Step + 1));
+		Fixture.NextStep();
+		return Fixture.Step == 3;
 	});
 	return true;
 }

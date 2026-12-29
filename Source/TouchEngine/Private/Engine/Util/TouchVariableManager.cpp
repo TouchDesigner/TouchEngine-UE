@@ -580,6 +580,16 @@ namespace UE::TouchEngine
 						Promise.SetValue(false);
 						return;
 					}
+
+					if (!ExportedTexture)
+					{
+						// Setting a null texture would clear the input. It keeps the texture it had instead. The exporter logged the reason.
+						Lock.Unlock();
+						This->ErrorLog->AddError(FTouchErrorLog::EErrorType::TEInstanceLinkSetValueError, Identifier, GET_FUNCTION_NAME_CHECKED(FTouchVariableManager, SetTOPInput),
+							TEXT("The texture could not be exported to TouchEngine, so the input keeps its previous texture. See the Output Log for the reason."));
+						Promise.SetValue(false);
+						return;
+					}
 					
 					// Logging before the call as the call will generate some texture callbacks and we want to keep the log consistent with the code
 					UE_LOG(LogTouchEngineTECalls, Log, TEXT("  TEInstanceLinkSetTextureValue(TEInstance: '%p', identifier: '%hs', texture: '%p' ['%s'], context: '%p') [Thread: '%s', Frame: '%lld']"),

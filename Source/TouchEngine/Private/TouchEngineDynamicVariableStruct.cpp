@@ -1747,7 +1747,23 @@ void FTouchEngineDynamicVariableStruct::HandleFloatBufferChanged(const UTouchEng
 
 void FTouchEngineDynamicVariableStruct::HandleStringArrayChanged(const UTouchEngineInfo* EngineInfo)
 {
-	SetValueAsDAT(StringArrayProperty, StringArrayProperty.Num(), 1);
+	// The Details panel edits the cells as a flat list, in row order. Value still holds the table from before the edit, so it keeps its columns.
+	int32 OldNumRows, OldNumColumns;
+	GetDATShape(OldNumRows, OldNumColumns);
+	const int32 NumColumns = FMath::Max(OldNumColumns, 1);
+
+	TArray<FString> Cells = StringArrayProperty;
+	if (const int32 NumCellsInLastRow = Cells.Num() % NumColumns)
+	{
+		// Adding or removing one cell leaves an incomplete last row. It is completed with empty cells, so that no text is lost, unless
+		// cells were removed and only empty ones are left in it: this is how a row is removed.
+		const int32 LastRowStart = Cells.Num() - NumCellsInLastRow;
+		const bool bWereCellsRemoved = Cells.Num() < OldNumRows * OldNumColumns;
+		const bool bIsLastRowEmpty = !MakeArrayView(Cells).RightChop(LastRowStart).ContainsByPredicate([](const FString& Cell) { return !Cell.IsEmpty(); });
+		Cells.SetNum(bWereCellsRemoved && bIsLastRowEmpty ? LastRowStart : LastRowStart + NumColumns);
+	}
+
+	SetValueAsDAT(Cells, Cells.Num() / NumColumns, NumColumns);
 	SetFrameLastUpdatedFromNextCookFrame(EngineInfo);
 }
 

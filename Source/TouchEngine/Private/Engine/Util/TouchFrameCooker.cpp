@@ -264,7 +264,7 @@ namespace UE::TouchEngine
 		// Do not create any more values until we've processed this one (better performance)
 		TEInstanceLinkSetInterest(Instance, Identifier, TELinkInterestSubsequentValues);
 
-		const FName ParamId(Identifier);
+		const FName ParamId(UTF8_TO_TCHAR(Identifier));
 		VariableManager.AllocateLinkedTop(ParamId); // Avoid system querying this param from generating an output error
 
 		const FTouchImportParameters LinkParams{ Instance, ParamId, Texture, FrameData };
